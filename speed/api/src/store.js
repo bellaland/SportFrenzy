@@ -1,4 +1,5 @@
 import { validateUpdate } from './contract.js';
+import { upcomingMatchups, upcomingSummary } from './providers.js';
 
 export class FeedStore {
     constructor({ limit = 250 } = {}) {
@@ -27,16 +28,38 @@ export class FeedStore {
             const removed = this.feed.shift();
             this.ids.delete(removed.messageId);
         }
-        const frame = `event: update\nid: ${msg.messageId}\ndata: ${JSON.stringify(msg)}\n\n`;
+        // Event changes can remove or replace previously scheduled games.
+        // Publish the complete normalized snapshot for event revisions.
+        const frame = msg.kind === 'event'
+            ? `event: snapshot\ndata: ${JSON.stringify(this.snapshot())}\n\n`
+            : `event: update\nid: ${msg.messageId}\ndata: ${JSON.stringify(msg)}\n\n`;
         for (const res of this.clients) {
             if (res.destroyed) this.clients.delete(res);
             else res.write(frame);
         }
         return true;
     }
+    upcomingEvents(now = new Date()) {
+        return upcomingMatchups(this.events.values(), now);
+    }
+
+    upcomingOverview(now = new Date()) {
+        return upcomingSummary(this.events.values(), now);
+    }
+
     snapshot() {
-        return { games: [...this.games.values()], replayGames: [...this.replayGames.values()],
-            events: [...this.events.values()], feed: [...this.feed] };
+        const events = this.upcomingEvents();
+        const visibleIds = new Set(events.map(row => row.entityId));
+
+        return {
+            games: [...this.games.values()],
+            replayGames: [...this.replayGames.values()],
+            events,
+            feed: this.feed.filter(row =>
+                row.kind !== 'event' ||
+                visibleIds.has(row.entityId)
+            )
+        };
     }
     attach(res) {
         this.clients.add(res);

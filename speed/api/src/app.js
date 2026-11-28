@@ -36,7 +36,12 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
             if (req.method === 'GET' && path === '/api/providers/status') return send(200, { data: getProviderStatus() });
             if (req.method === 'GET' && path === '/api/live/games') return send(200, { data: [...store.games.values()] });
             if (req.method === 'GET' && path === '/api/replay/games') return send(200, { data: [...store.replayGames.values()] });
-            if (req.method === 'GET' && path === '/api/events') return send(200, { data: [...store.events.values()] });
+            if (req.method === 'GET' && path === '/api/events') {
+                return send(200, {
+                    data: store.upcomingEvents(),
+                    rawCount: store.events.size
+                });
+            }
             if (req.method === 'GET' && path === '/api/feed') {
                 const raw = Number(base.searchParams.get('limit') ?? 50);
                 const n = Number.isInteger(raw) ? Math.min(250, Math.max(1, raw)) : 50;
@@ -55,10 +60,22 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
             }
             if (req.method === 'GET' && path === '/api/overview') {
                 const overview = overviewCatalog();
-                return send(200, { data: overview, catalogReady: Boolean(overview),
-                    live: { games: store.games.size,
-                        completedGames: [...store.games.values()].filter(game => game.data?.completed === true).length,
-                        events: store.events.size, replayGames: store.replayGames.size } });
+                const upcoming = store.upcomingOverview();
+
+                return send(200, {
+                    data: overview,
+                    catalogReady: Boolean(overview),
+                    upcoming,
+                    live: {
+                        games: store.games.size,
+                        completedGames: [...store.games.values()]
+                            .filter(game => game.data?.completed === true)
+                            .length,
+                        events: upcoming.count,
+                        rawEvents: store.events.size,
+                        replayGames: store.replayGames.size
+                    }
+                });
             }
             if (req.method === 'GET' && path === '/api/history/search') {
                 const type = base.searchParams.get('type') || 'games';

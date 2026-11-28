@@ -1111,3 +1111,67 @@ tr:hover td {
 .win-bar span { display:block; height:100%; background:#19599d; }
 .forecast-picker { display: flex; flex-direction: column; gap: 8px; font-weight: 750; }
 .forecast-picker select { padding: 12px; border: 1px solid #c7d7eb; border-radius: 9px; max-width: 100%; background: white; }
+
+
+/* SportFrenzy home season controls */
+
+.home-season-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    margin: 14px 0;
+    font-weight: 600;
+    color: #081f43;
+}
+
+.home-season-picker select {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid #c7d7eb;
+    border-radius: 9px;
+    background: #ffffff;
+    color: #081f43;
+    font: inherit;
+}
+
+.home-season-picker select:focus {
+    outline: 2px solid #114b91;
+    outline-offset: 2px;
+}
+
+.home-season-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 18px;
+}
+
+.home-season-stats > div {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 16px;
+    border-radius: 10px;
+    border: 1px solid #dce6f4;
+    background: #f4f7fc;
+}
+
+.home-season-stats small {
+    color: #52647d;
+}
+
+.home-season-stats strong {
+    color: #114b91;
+    font-size: clamp(22px, 3vw, 30px);
+}
+
+.site-footer {
+    justify-content: center;
+    text-align: center;
+}
+
+@media (max-width: 480px) {
+    .home-season-stats {
+        grid-template-columns: 1fr;
+    }
+}
