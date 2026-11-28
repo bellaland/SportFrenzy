@@ -22,7 +22,144 @@ export function normalizeTicketmaster(payload) {
     });
 }
 
+
+// Return the advertised game date, avoiding UTC date shifts.
+export function eventDate(record) {
+    const d = record?.data || record || {};
+
+    const value = String(
+        d.localDate || d.startAt || ''
+    ).slice(0, 10);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+
+    const parsed = new Date(`${value}T00:00:00Z`);
+
+    if (
+        Number.isNaN(parsed.getTime()) ||
+        parsed.toISOString().slice(0, 10) !== value
+    ) {
+        return null;
+    }
+
+    return value;
+}
+
+export function isUpcomingMatchup(record, now = new Date()) {
+    const d = record?.data || record || {};
+    const name = String(d.name || '').trim();
+    const status = String(d.status || '').toLowerCase();
+    const date = eventDate(record);
+
+    if (!d.eventId || !name || !date) return false;
+
+    // Include scheduled events, not cancelled or postponed products.
+    if (!['onsale', 'offsale', 'presale', 'scheduled'].includes(status)) {
+        return false;
+    }
+
+    let today = chicagoDate(now);
+
+    if (d.timezone) {
+        try {
+            const parts = new Intl.DateTimeFormat('en-US', {
+                timeZone: d.timezone,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).formatToParts(now);
+
+            const p = Object.fromEntries(
+                parts.map(part => [part.type, part.value])
+            );
+
+            today = `${p.year}-${p.month}-${p.day}`;
+        } catch {
+            // Fall back to Chicago time for an invalid provider timezone.
+        }
+    }
+
+    if (date < today) return false;
+
+    if (d.startAt && /T/.test(d.startAt)) {
+        const timestamp = Date.parse(d.startAt);
+        if (Number.isFinite(timestamp) && timestamp <= now.getTime()) {
+            return false;
+        }
+    }
+
+    // Exclude ticket packages that are not individual games.
+    if (
+        /premium seating|pinstripe pass|parking|hospitality|vip package|season tickets|ticket package|suite package|fan experience/i.test(name)
+    ) {
+        return false;
+    }
+
+    // Current provider candidate must identify a matchup.
+    // League-wide authoritative fixture matching is a later step.
+    return /\s(?:vs\.?|v\.?|at)\s/i.test(name);
+}
+
+function matchupIdentity(record) {
+    const d = record.data || record;
+    const name = String(d.name || '')
+        .toLowerCase()
+        .replace(/\s(?:vs\.?|v\.?)\s/g, ' vs ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const timestamp = Date.parse(d.startAt || '');
+
+    // Do not collapse possible doubleheaders when an exact
+    // start time is unavailable.
+    if (!d.startAt || !/T/.test(d.startAt) ||
+        !Number.isFinite(timestamp) || !d.venue) {
+        return `event:${d.eventId}`;
+    }
+
+    return [
+        name,
+        new Date(timestamp).toISOString(),
+        String(d.venue).trim().toLowerCase()
+    ].join('|');
+}
+
+export function upcomingMatchups(records, now = new Date()) {
+    const unique = new Map();
+
+    for (const record of records) {
+        if (!isUpcomingMatchup(record, now)) continue;
+
+        const key = matchupIdentity(record);
+
+        if (!unique.has(key)) unique.set(key, record);
+    }
+
+    return [...unique.values()].sort((a, b) =>
+        eventDate(a).localeCompare(eventDate(b)) ||
+        String(a.data?.startAt || '').localeCompare(
+            String(b.data?.startAt || '')
+        ) ||
+        String(a.entityId || '').localeCompare(
+            String(b.entityId || '')
+        )
+    );
+}
+
+export function upcomingSummary(records, now = new Date()) {
+    const games = upcomingMatchups(records, now);
+
+    return {
+        count: games.length,
+        firstDate: games.length ? eventDate(games[0]) : null,
+        lastDate: games.length
+            ? eventDate(games[games.length - 1])
+            : null
+    };
+}
+
 export function normalizeSportstats(payload, leagueCode = '') {
+
     if (payload?.success === false) throw new Error('SportStatsAPI returned success=false');
     if (payload?.data !== undefined && !Array.isArray(payload.data)) throw new Error('SportStats matches is not an array');
     const matches = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload) ? payload : []);

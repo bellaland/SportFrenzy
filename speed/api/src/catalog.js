@@ -12,7 +12,22 @@ function readJson(name) {
     try { return JSON.parse(fs.readFileSync(path.join(catalogDirectory(), name), 'utf8')); }
     catch (e) { if (e.code === 'ENOENT') return null; throw e; }
 }
-export function overviewCatalog() { return readJson('overview.json'); }
+export function overviewCatalog() {
+    const overview = readJson('overview.json');
+
+    if (!overview) return null;
+
+    const teamCountSeason = overview.lastSeason ?? null;
+    const teams = canonicalTeams(teamCountSeason);
+
+    return {
+        ...overview,
+        totalTeams: teams === null || teamCountSeason === null
+            ? null
+            : teams.length,
+        teamCountSeason
+    };
+}
 export function modelMetrics() { return readJson('model_metrics.json'); }
 
 export function forecastCatalog() {
@@ -36,15 +51,103 @@ function load(type) {
     let stat;
     try { stat = fs.statSync(file); }
     catch (e) { if (e.code === 'ENOENT') return null; throw e; }
-    const saved = cache.get(type);
+    const saved = cache.get(file);
     if (saved?.mtimeMs === stat.mtimeMs && saved.size === stat.size) return saved.rows;
     const rows = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((line, i) => {
         try { return JSON.parse(line); }
         catch { throw new Error(`Malformed catalog ${type}, line ${i + 1}`); }
     });
-    cache.set(type, { mtimeMs: stat.mtimeMs, size: stat.size, rows });
+    cache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, rows });
     return rows;
 }
+
+// Normalize current display names without changing source identifiers.
+function teamDisplayName(row) {
+    if (
+        Number(row.season) >= 2016 &&
+        String(row.team_code || '').toUpperCase() === 'ANA'
+    ) {
+        return 'Los Angeles Angels';
+    }
+
+    return row.team_name || row.team_code ||
+        row.lookup_team_id || 'Unknown team';
+}
+
+let canonicalTeamSource = null;
+let canonicalTeamRows = [];
+
+// Group matching source records by season and team code.
+// Preserve original source identifiers for HBase detail queries.
+export function canonicalTeams(season = null) {
+    const rows = load('teams');
+
+    if (!rows) return null;
+
+    if (canonicalTeamSource !== rows) {
+        const groups = new Map();
+
+        for (const row of rows) {
+            const code = String(
+                row.team_code || row.lookup_team_id || ''
+            ).trim().toUpperCase();
+
+            const year = Number(row.season);
+
+            if (!code || !Number.isInteger(year)) continue;
+
+            const key = `${year}|${code}`;
+
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(row);
+        }
+
+        canonicalTeamRows = [...groups.entries()].map(
+            ([canonicalTeamId, records]) => {
+                const preferred =
+                    records.find(r => r.team_id_system === 'retro') ||
+                    records[0];
+
+                return {
+                    ...preferred,
+                    team_name: teamDisplayName(preferred),
+                    canonical_team_id: canonicalTeamId,
+                    franchise_id:
+                        records.find(r => r.franchise_id)?.franchise_id ??
+                        null,
+                    aliases: [...new Set(
+                        records.flatMap(r => [
+                            r.team_name,
+                            r.team_code,
+                            r.lookup_team_id,
+                            r.franchise_id
+                        ]).filter(Boolean)
+                    )],
+                    source_ids: records.map(r => ({
+                        system: r.team_id_system,
+                        id: r.lookup_team_id
+                    }))
+                };
+            }
+        );
+
+        canonicalTeamRows.sort((a, b) =>
+            Number(b.season) - Number(a.season) ||
+            a.team_name.localeCompare(b.team_name)
+        );
+
+        canonicalTeamSource = rows;
+    }
+
+    if (season === null || season === '') {
+        return canonicalTeamRows;
+    }
+
+    return canonicalTeamRows.filter(
+        row => String(row.season) === String(season)
+    );
+}
+
 export function knownHistoricalGame(gameId) {
     if (typeof gameId !== 'string' || !gameId || gameId.length > 100) return false;
     const games = load('games');
@@ -69,7 +172,9 @@ export function searchCatalog({ type = 'games', q = '', date = '', season = '', 
     if (q.length > 100) { const e = new Error('Search is too long'); e.status = 400; throw e; }
     if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) { const e = new Error('Invalid date'); e.status = 400; throw e; }
     if (season && !/^\d{4}$/.test(season)) { const e = new Error('Invalid season'); e.status = 400; throw e; }
-    const rows = load(type);
+    const rows = type === 'teams'
+        ? canonicalTeams(season || null)
+        : load(type);
     if (!rows) return { ready: false, data: [], reason: `Export the Spark Gold ${type} catalog on the cluster and copy it to api/catalog/` };
     const term = clean(q);
     const take = Math.min(50, Math.max(1, Number(limit) || 30));
@@ -80,7 +185,12 @@ export function searchCatalog({ type = 'games', q = '', date = '', season = '', 
     for (const row of rows) {
         if (date && row.game_date !== date && type === 'games') continue;
         if (season && String(row.season) !== season && type !== 'players') continue;
-        const hay = fields.map(f => clean(row[f])).filter(Boolean).join(' ');
+        const hay = [
+            ...fields.map(f => clean(row[f])),
+            ...(type === 'teams'
+                ? (row.aliases || []).map(clean)
+                : [])
+        ].filter(Boolean).join(' ');
         if (term && !hay.includes(term)) continue;
         matched.push(row);
         if (matched.length >= take) break;
