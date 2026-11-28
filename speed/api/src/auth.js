@@ -36,7 +36,7 @@ export async function verifyAccessToken(token, env = process.env) {
         header = JSON.parse(b64url(parts[0]).toString('utf8'));
         payload = JSON.parse(b64url(parts[1]).toString('utf8'));
     } catch { throw fail(401, 'Malformed access token'); }
-    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(header.kid))
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !/^[A-Za-z0-9_+/=-]{1,128}$/.test(header.kid))
         throw fail(401, 'Unsupported token signing key');
     const issuer = `https://cognito-idp.${cfg.region}.amazonaws.com/${cfg.pool}`;
     if (payload.iss !== issuer || payload.token_use !== 'access' || payload.client_id !== cfg.clientId ||

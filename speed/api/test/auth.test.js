@@ -16,14 +16,14 @@ test('auth is opt-in and requires a valid Cognito configuration', () => {
 
 test('Cognito access JWT verifies signature, audience/client and expiry', async () => {
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const jwk = { ...publicKey.export({ format: 'jwk' }), use: 'sig', kid: 'testkey', alg: 'RS256' };
+    const jwk = { ...publicKey.export({ format: 'jwk' }), use: 'sig', kid: 'test+key/example=', alg: 'RS256' };
     const previousFetch = globalThis.fetch;
     globalThis.fetch = async url => {
         assert.equal(String(url), `${issuer}/.well-known/jwks.json`);
         return { ok: true, json: async () => ({ keys: [jwk] }) };
     };
     function makeToken(payload, overrides = {}) {
-        const msg = `${encode({ alg: 'RS256', kid: 'testkey', typ: 'JWT', ...overrides })}.${encode(payload)}`;
+        const msg = `${encode({ alg: 'RS256', kid: 'test+key/example=', typ: 'JWT', ...overrides })}.${encode(payload)}`;
         return `${msg}.${sign('RSA-SHA256', Buffer.from(msg), privateKey).toString('base64url')}`;
     }
     const claims = { iss: issuer, token_use: 'access', client_id: env.COGNITO_CLIENT_ID, sub: 'real-user',
@@ -68,8 +68,8 @@ test('signed-in fan can write loopback feedback; caller cannot spoof account ide
         ENABLE_LOCAL_FEEDBACK: 'true', FEEDBACK_FILE: join(tmp, 'feedback.ndjson') };
     const baseIssuer = `https://cognito-idp.${authEnv.AWS_REGION}.amazonaws.com/${authEnv.COGNITO_USER_POOL_ID}`;
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'feedbackkey', use: 'sig', alg: 'RS256' };
-    const msg = `${encode({alg:'RS256', kid:'feedbackkey'})}.${encode({
+    const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'feedback+key/example=', use: 'sig', alg: 'RS256' };
+    const msg = `${encode({alg:'RS256', kid:'feedback+key/example='})}.${encode({
         iss: baseIssuer, token_use: 'access', client_id: authEnv.COGNITO_CLIENT_ID,
         sub: 'verified-fan-id', exp: Math.floor(Date.now() / 1000) + 3600
     })}`;

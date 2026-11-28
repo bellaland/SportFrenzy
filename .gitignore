@@ -61,3 +61,10 @@ __pycache__/
 .venv/
 .DS_Store
 
+
+# Private user feedback
+speed/api/data/
+
+# Local cluster configuration
+config/cluster.env
+
