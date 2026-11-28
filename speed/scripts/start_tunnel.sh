@@ -29,12 +29,12 @@ if [[ ! -f "$SSH_KEY" ]]; then
 fi
 
 echo "Connecting to cluster..."
-echo "HBase tunnel: 18080 -> 18081"
+echo "HBase tunnel: 18080 -> 8070"
 
 exec ssh -i "$SSH_KEY" \
     -N \
     -o ExitOnForwardFailure=yes \
     -o ServerAliveInterval=60 \
     -o ServerAliveCountMax=3 \
-    -L 127.0.0.1:18080:127.0.0.1:18081 \
+    -L 127.0.0.1:18080:127.0.0.1:8070 \
     "$CLUSTER_USER@$CLUSTER_HOST"
