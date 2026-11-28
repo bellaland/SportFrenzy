@@ -1175,3 +1175,143 @@ tr:hover td {
         grid-template-columns: 1fr;
     }
 }
+
+
+/* SportFrenzy Game Explorer */
+
+.game-filter-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.game-search-grid {
+    display: grid;
+    grid-template-columns:
+        repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+    gap: 16px;
+}
+
+.game-search-card {
+    padding: 18px;
+    border: 1px solid #dce6f4;
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 3px 14px rgba(8, 31, 67, .05);
+}
+
+.game-search-score {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    text-align: center;
+    padding: 20px 0;
+}
+
+.game-side {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+}
+
+.game-side > strong {
+    min-height: 44px;
+    overflow-wrap: anywhere;
+    color: #081f43;
+}
+
+.game-side > small {
+    font-size: 11px;
+    color: #63748b;
+}
+
+.game-side > b {
+    font-size: 34px;
+    line-height: 1.2;
+    color: #081f43;
+}
+
+.game-winner > b {
+    color: #114b91;
+}
+
+.game-side > .winner-label {
+    color: #b92437;
+    font-weight: 700;
+}
+
+.game-score-divider {
+    color: #8e9bae;
+    font-size: 24px;
+}
+
+.game-search-card .card-bottom {
+    border-top: 1px solid #e4eaf3;
+    padding-top: 12px;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.game-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-top: 22px;
+    color: #081f43;
+}
+
+.game-pagination button:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+}
+
+.play-controls {
+    display: flex;
+    justify-content: space-between;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 12px 0;
+}
+
+.play-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.play-controls select {
+    padding: 10px;
+    border: 1px solid #c7d7eb;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #081f43;
+}
+
+.game-plays > button {
+    margin-top: 14px;
+}
+
+@media (max-width: 540px) {
+    .game-search-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .game-search-score {
+        gap: 8px;
+    }
+
+    .game-side > b {
+        font-size: 28px;
+    }
+
+    .game-pagination {
+        gap: 8px;
+    }
+}
