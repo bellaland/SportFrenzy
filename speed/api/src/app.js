@@ -1,7 +1,9 @@
 import http from 'node:http';
 import { FeedStore } from './store.js';
 import { historicalGame, historicalView, historicalGamesOnDate, historicalLeaderboard, activeSnapshot, historicalPlays, catalogMetadata } from './hbase.js';
-import { catalogStatus, overviewCatalog, modelMetrics, searchCatalog, recentCatalogGames, forecastCatalog, knownHistoricalGame, playerDisplayName } from './catalog.js';
+import { catalogStatus, overviewCatalog, modelMetrics, searchCatalog, recentCatalogGames, forecastCatalog, knownHistoricalGame, playerDisplayName,
+    searchHistoricalGames, historicalGameSummary
+} from './catalog.js';
 import { localFeedbackEnabled, feedbackSummary, submitFeedback } from './feedback.js';
 import { authConfiguration, requireUser } from './auth.js';
 
@@ -77,6 +79,27 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                     }
                 });
             }
+
+            // Paginated historical game searches.
+            // The existing generic search endpoint remains intact
+            // for backwards compatibility.
+            if (
+                req.method === 'GET' &&
+                path === '/api/history/game-search'
+            ) {
+                const filters = {
+                    q: base.searchParams.get('q') || '',
+                    team: base.searchParams.get('team') || '',
+                    opponent: base.searchParams.get('opponent') || '',
+                    date: base.searchParams.get('date') || '',
+                    season: base.searchParams.get('season') || '',
+                    page: base.searchParams.get('page') || '1',
+                    limit: base.searchParams.get('limit') || '24'
+                };
+
+                return send(200, searchHistoricalGames(filters));
+            }
+
             if (req.method === 'GET' && path === '/api/history/search') {
                 const type = base.searchParams.get('type') || 'games';
                 const date = base.searchParams.get('date') || '';
@@ -167,7 +190,28 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
             const playRoute = path.match(/^\/api\/history\/games\/([^/]+)\/plays$/);
             if (req.method === 'GET' && playRoute) {
                 const gameId = decodeURIComponent(playRoute[1]);
-                return send(200, { gameId, data: await historicalPlays(gameId, Number(base.searchParams.get('limit') || 60)) });
+                const limit = Number(
+                    base.searchParams.get('limit') || 60
+                );
+
+                if (
+                    !Number.isSafeInteger(limit) ||
+                    limit < 1 ||
+                    limit > 1000
+                ) {
+                    return send(400, {
+                        error: 'Invalid play-by-play limit'
+                    });
+                }
+
+                const plays = await historicalPlays(gameId, limit);
+
+                return send(200, {
+                    gameId,
+                    data: plays,
+                    count: plays.length,
+                    possiblyTruncated: plays.length >= limit
+                });
             }
             if (req.method === 'GET' && path === '/api/history/status') {
                 if (!process.env.HBASE_REST_URL) return send(200, { configured: false, connected: false, snapshot: null });
@@ -195,8 +239,43 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
             if (req.method === 'GET' && path.startsWith('/api/history/games/')) {
                 const id = decodeURIComponent(path.slice('/api/history/games/'.length));
                 if (!id || id.length > 256 || id.includes('/')) return send(400, { error: 'Invalid game ID' });
-                const game = await historicalGame(id);
-                return game ? send(200, { data: game }) : send(404, { error: 'Game not found' });
+                try {
+                    const game = await historicalGame(id);
+
+                    if (game) {
+                        return send(200, {
+                            data: game,
+                            detailed: true
+                        });
+                    }
+
+                    const summary = historicalGameSummary(id);
+
+                    if (summary) {
+                        return send(200, {
+                            data: summary,
+                            detailed: false
+                        });
+                    }
+
+                    return send(404, {
+                        error: 'Game not found'
+                    });
+
+                } catch (error) {
+                    if (![502, 503].includes(error.status)) {
+                        throw error;
+                    }
+
+                    const summary = historicalGameSummary(id);
+
+                    if (!summary) throw error;
+
+                    return send(200, {
+                        data: summary,
+                        detailed: false
+                    });
+                }
             }
             if (req.method === 'GET' && path.startsWith('/api/history/players/')) {
                 const playerId = decodeURIComponent(path.slice('/api/history/players/'.length));

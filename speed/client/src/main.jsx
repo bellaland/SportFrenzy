@@ -106,7 +106,146 @@ function Loader({ state, empty = 'No records to display.' }) {
     if (state.error) return <Notice tone="error">{state.error}</Notice>;
     return <Notice>{empty}</Notice>;
 }
-function RecordModal({ record, title = 'Game details', kind = 'record', status = '', plays = [], loading = false, error = '', onClose }) {
+
+function recordedGameWinner(record) {
+    const d = record?.data || record || {};
+
+    const homeScore = d.home_runs ?? d.homeScore;
+    const awayScore = d.away_runs ?? d.awayScore;
+
+    if (
+        d.completed_result === false ||
+        d.completed === false ||
+        homeScore == null ||
+        awayScore == null ||
+        homeScore === '' ||
+        awayScore === '' ||
+        !Number.isFinite(Number(homeScore)) ||
+        !Number.isFinite(Number(awayScore))
+    ) {
+        return null;
+    }
+
+    if (Number(homeScore) === Number(awayScore)) {
+        return { label: 'Tie', side: null };
+    }
+
+    if (Number(homeScore) > Number(awayScore)) {
+        return {
+            side: 'home',
+            label: d.home_team_name ||
+                d.homeTeam ||
+                d.home_team_code ||
+                'Home team'
+        };
+    }
+
+    return {
+        side: 'away',
+        label: d.away_team_name ||
+            d.awayTeam ||
+            d.away_team_code ||
+            'Away team'
+    };
+}
+
+
+function GamePlayList({ plays, possiblyTruncated = false }) {
+    const [inning, setInning] = useState('');
+    const [visible, setVisible] = useState(30);
+
+    const ordered = [...plays].sort((a, b) =>
+        Number(a.play_ordinal ?? 0) -
+        Number(b.play_ordinal ?? 0)
+    );
+
+    const innings = [...new Set(
+        ordered.map(play => play.inning)
+            .filter(value => value != null)
+    )].sort((a, b) => Number(a) - Number(b));
+
+    const filtered = inning
+        ? ordered.filter(
+            play => String(play.inning) === inning
+        )
+        : ordered;
+
+    return <section className="game-plays">
+        <h3>Play-by-play</h3>
+
+        <div className="play-controls">
+            <label>
+                Inning
+                <select
+                    value={inning}
+                    onChange={e => {
+                        setInning(e.target.value);
+                        setVisible(30);
+                    }}
+                >
+                    <option value="">All innings</option>
+
+                    {innings.map(value =>
+                        <option key={value} value={value}>
+                            Inning {value}
+                        </option>
+                    )}
+                </select>
+            </label>
+
+            <p className="muted">
+                {fmt(filtered.length)} recorded plays
+            </p>
+        </div>
+
+        <div className="play-list">
+            {filtered.slice(0, visible).map((play, i) =>
+                <div
+                    className="play-row"
+                    key={`${play.play_ordinal ?? i}-${i}`}
+                >
+                    <strong>
+                        #{play.play_ordinal ?? i + 1}
+                    </strong>
+
+                    <span>
+                        Inning {play.inning ?? '—'}
+                        {' '}
+                        {play.half_inning || ''}
+                    </span>
+
+                    <span>
+                        {play.description ||
+                            play.source_event ||
+                            'Recorded play'}
+                    </span>
+                </div>
+            )}
+        </div>
+
+        {visible < filtered.length &&
+            <button
+                type="button"
+                className="secondary-button"
+                onClick={() =>
+                    setVisible(value => value + 30)
+                }
+            >
+                Show more plays
+            </button>
+        }
+
+        {possiblyTruncated &&
+            <p className="muted">
+                Showing the available portion of this game's
+                play-by-play.
+            </p>
+        }
+    </section>;
+}
+
+function RecordModal({ record, title = 'Game details', kind = 'record', status = '', plays = [], loading = false, error = '',
+    playsUnavailable = false, possiblyTruncated = false, onClose }) {
     useEffect(() => {
         if (!record) return undefined;
         const close = event => { if (event.key === 'Escape') onClose(); };
@@ -116,6 +255,9 @@ function RecordModal({ record, title = 'Game details', kind = 'record', status =
     if (!record) return null;
     const d = record.data && typeof record.data === 'object' ? record.data : record;
     const game = ['game','provider','replay'].includes(kind);
+    const winner = kind === 'game'
+        ? recordedGameWinner(d)
+        : null;
     const away = d.awayTeam || d.away_team_name || d.away_team_code || 'Away';
     const home = d.homeTeam || d.home_team_name || d.home_team_code || 'Home';
     const fields = kind === 'event' ? [
@@ -130,8 +272,14 @@ function RecordModal({ record, title = 'Game details', kind = 'record', status =
         ['Team', d.team_name], ['Season', d.season], ['Wins', d.wins],
         ['Losses', d.losses], ['Games', d.games], ['Attendance', d.attendance]
     ] : [
-        ['Date', d.game_date || d.startAt], ['Season', d.season],
-        ['Result', d.completed_result || d.completed ? 'Final' : d.status || 'Scheduled'],
+        ['Date', d.game_date || d.startAt],
+        ['Season', d.season],
+        ['Winner', winner?.label],
+        ['Result', kind === 'game' && winner
+            ? 'Final'
+            : d.completed_result || d.completed
+                ? 'Final'
+                : d.statusText || d.status || 'Result unavailable'],
         ['Attendance', d.attendance], ['Stadium', d.venue || d.venue_name || d.venue_code],
         ['Innings', d.innings], ['Day / night', d.day_night]
     ];
@@ -152,9 +300,21 @@ function RecordModal({ record, title = 'Game details', kind = 'record', status =
                             ? fmt(value)
                             : String(value)}</dd></div>)}</dl></>}
             {kind === 'event' && typeof d.url === 'string' && /^https:\/\//.test(d.url) && <p><a href={d.url} target="_blank" rel="noopener noreferrer">See event information and tickets</a></p>}
-            {plays.length > 0 && <><h3>Play-by-play</h3><div className="play-list">{plays.map((play,i) =>
-                <div className="play-row" key={`${play.play_ordinal || i}-${i}`}><strong>#{play.play_ordinal ?? i+1}</strong>
-                    <span>Inning {play.inning ?? '—'} {play.half_inning || ''}</span><span>{play.source_event || play.description || 'Play event'}</span></div>)}</div></>}
+            {plays.length > 0 &&
+                <GamePlayList
+                    key={d.game_id || title}
+                    plays={plays}
+                    possiblyTruncated={possiblyTruncated}
+                />
+            }
+
+            {kind === 'game' && !loading && !plays.length &&
+                <Notice>
+                    {playsUnavailable
+                        ? 'Play-by-play is temporarily unavailable.'
+                        : 'No additional play-by-play records are displayed.'}
+                </Notice>
+            }
         </section></div>;
 }
 function DataStatus({ connected, label }) {
@@ -658,6 +818,532 @@ function Live({ live, auth, go }) {
             <small>{showDate(x.observedAt)}</small></div>)}{live.feed.length === 0 && <Notice>No streaming observations yet.</Notice>}</div></Panel>
     </>;
 }
+
+function GameSearchCard({ game, onOpen }) {
+    const winner = recordedGameWinner(game);
+
+    const away = nameOr(
+        game.away_team_name,
+        game.away_team_code
+    );
+
+    const home = nameOr(
+        game.home_team_name,
+        game.home_team_code
+    );
+
+    return <article className="game-search-card">
+        <div className="card-top">
+            <span className="eyebrow">
+                {formatGameDate(game.game_date)}
+            </span>
+
+            <Badge>
+                {winner ? 'FINAL' : 'GAME RECORD'}
+            </Badge>
+        </div>
+
+        <div className="game-search-score">
+            <div className={
+                winner?.side === 'away'
+                    ? 'game-side game-winner'
+                    : 'game-side'
+            }>
+                <small>AWAY</small>
+                <strong>{away}</strong>
+
+                <b>{game.away_runs ?? '—'}</b>
+
+                {winner?.side === 'away' &&
+                    <small className="winner-label">
+                        Winner
+                    </small>
+                }
+            </div>
+
+            <span className="game-score-divider">:</span>
+
+            <div className={
+                winner?.side === 'home'
+                    ? 'game-side game-winner'
+                    : 'game-side'
+            }>
+                <small>HOME</small>
+                <strong>{home}</strong>
+
+                <b>{game.home_runs ?? '—'}</b>
+
+                {winner?.side === 'home' &&
+                    <small className="winner-label">
+                        Winner
+                    </small>
+                }
+            </div>
+        </div>
+
+        <div className="card-bottom">
+            <span>
+                {game.attendance == null
+                    ? 'Attendance unavailable'
+                    : `${fmt(game.attendance)} fans`}
+            </span>
+
+            <button
+                type="button"
+                className="text-button"
+                onClick={() => onOpen(game)}
+            >
+                View details
+            </button>
+        </div>
+    </article>;
+}
+
+function GameExplorer() {
+    const [overview, getOverview] = useRequest();
+
+    const [filters, setFilters] = useState({
+        team: '',
+        opponent: '',
+        season: '',
+        date: '',
+        q: ''
+    });
+
+    const [request, setRequest] = useState({
+        filters: {
+            team: '',
+            opponent: '',
+            season: '',
+            date: '',
+            q: ''
+        },
+        page: 1
+    });
+
+    const [results, setResults] = useState({
+        loading: true,
+        data: null,
+        error: ''
+    });
+
+    const [selected, setSelected] = useState(null);
+    const pageSize = 24;
+
+    useEffect(() => {
+        void getOverview('/api/overview');
+    }, []);
+
+    const seasons = [
+        ...(overview.data?.data?.seasons || [])
+    ].sort((a, b) =>
+        Number(b.season) - Number(a.season)
+    );
+
+    useEffect(() => {
+        let active = true;
+        const controller = new AbortController();
+
+        const params = new URLSearchParams({
+            page: String(request.page),
+            limit: String(pageSize)
+        });
+
+        for (const [key, value] of
+            Object.entries(request.filters)) {
+            if (String(value).trim()) {
+                params.set(key, String(value).trim());
+            }
+        }
+
+        setResults({
+            loading: true,
+            data: null,
+            error: ''
+        });
+
+        async function search() {
+            try {
+                const response = await fetchJson(
+                    `/api/history/game-search?${params}`,
+                    { signal: controller.signal }
+                );
+
+                if (!active) return;
+
+                setResults({
+                    loading: false,
+                    data: response,
+                    error: ''
+                });
+
+            } catch (error) {
+                if (!active) return;
+
+                setResults({
+                    loading: false,
+                    data: null,
+                    error: error.message
+                });
+            }
+        }
+
+        void search();
+
+        return () => {
+            active = false;
+            controller.abort();
+        };
+
+    }, [request]);
+
+    function updateFilter(name, value) {
+        setFilters(previous => ({
+            ...previous,
+            [name]: value
+        }));
+    }
+
+    function submit(event) {
+        event.preventDefault();
+
+        setSelected(null);
+
+        setRequest({
+            filters: { ...filters },
+            page: 1
+        });
+    }
+
+    function resetFilters() {
+        const empty = {
+            team: '',
+            opponent: '',
+            season: '',
+            date: '',
+            q: ''
+        };
+
+        setFilters(empty);
+        setSelected(null);
+        setRequest({
+            filters: empty,
+            page: 1
+        });
+    }
+
+    function navigatePage(page) {
+        if (page < 1) return;
+
+        setRequest(previous => ({
+            ...previous,
+            page
+        }));
+    }
+
+    function openGame(record) {
+        setSelected({
+            record,
+            loading: true,
+            plays: [],
+            error: '',
+            playsUnavailable: false,
+            possiblyTruncated: false
+        });
+    }
+
+    const selectedId = selected?.record?.game_id;
+
+    useEffect(() => {
+        if (!selectedId) return;
+
+        let active = true;
+        const controller = new AbortController();
+        const id = encodeURIComponent(selectedId);
+
+        async function loadDetails() {
+            const [detail, playResult] =
+                await Promise.allSettled([
+                    fetchJson(
+                        `/api/history/games/${id}`,
+                        { signal: controller.signal }
+                    ),
+                    fetchJson(
+                        `/api/history/games/${id}/plays?limit=1000`,
+                        { signal: controller.signal }
+                    )
+                ]);
+
+            if (!active) return;
+
+            setSelected(previous => {
+                if (
+                    !previous ||
+                    previous.record?.game_id !== selectedId
+                ) {
+                    return previous;
+                }
+
+                const detailUnavailable =
+                    detail.status !== 'fulfilled' ||
+                    detail.value.detailed === false;
+
+                return {
+                    ...previous,
+
+                    record: detail.status === 'fulfilled'
+                        ? {
+                            ...previous.record,
+                            ...detail.value.data
+                        }
+                        : previous.record,
+
+                    plays: playResult.status === 'fulfilled'
+                        ? playResult.value.data || []
+                        : [],
+
+                    loading: false,
+
+                    error: detailUnavailable
+                        ? 'Additional game details unavailable'
+                        : '',
+
+                    playsUnavailable:
+                        playResult.status !== 'fulfilled',
+
+                    possiblyTruncated:
+                        playResult.status === 'fulfilled' &&
+                        playResult.value.possiblyTruncated === true
+                };
+            });
+        }
+
+        void loadDetails();
+
+        return () => {
+            active = false;
+            controller.abort();
+        };
+
+    }, [selectedId]);
+
+    const response = results.data;
+    const games = response?.data || [];
+
+    const dateSeasonConflict =
+        filters.date &&
+        filters.season &&
+        filters.date.slice(0, 4) !== filters.season;
+
+    return <>
+        <Heading
+            kicker="MLB HISTORY"
+            title="Game Explorer"
+            desc="Discover historical matchups, final scores,
+                attendance and game details."
+        />
+
+        <Panel title="Find an MLB game">
+            <form className="form-grid" onSubmit={submit}>
+                <label>
+                    Team
+                    <input
+                        value={filters.team}
+                        maxLength={100}
+                        onChange={e =>
+                            updateFilter('team', e.target.value)
+                        }
+                        placeholder="New York Yankees"
+                    />
+                </label>
+
+                <label>
+                    Opponent
+                    <input
+                        value={filters.opponent}
+                        maxLength={100}
+                        onChange={e =>
+                            updateFilter('opponent', e.target.value)
+                        }
+                        placeholder="Chicago White Sox"
+                    />
+                </label>
+
+                <label>
+                    Season
+                    <select
+                        value={filters.season}
+                        onChange={e =>
+                            updateFilter('season', e.target.value)
+                        }
+                    >
+                        <option value="">All seasons</option>
+
+                        {seasons.map(row =>
+                            <option
+                                key={row.season}
+                                value={String(row.season)}
+                            >
+                                {row.season}
+                            </option>
+                        )}
+                    </select>
+                </label>
+
+                <label>
+                    Game date
+                    <input
+                        type="date"
+                        value={filters.date}
+                        min={filters.season
+                            ? `${filters.season}-01-01`
+                            : undefined}
+                        max={filters.season
+                            ? `${filters.season}-12-31`
+                            : undefined}
+                        onChange={e =>
+                            updateFilter('date', e.target.value)
+                        }
+                    />
+                </label>
+
+                <label className="wide">
+                    Game ID or additional keyword
+                    <input
+                        value={filters.q}
+                        maxLength={100}
+                        onChange={e =>
+                            updateFilter('q', e.target.value)
+                        }
+                        placeholder="Optional"
+                    />
+                </label>
+
+                {dateSeasonConflict &&
+                    <Notice tone="warn">
+                        Choose a date within the selected season.
+                    </Notice>
+                }
+
+                <div className="wide game-filter-actions">
+                    <button
+                        type="submit"
+                        disabled={Boolean(dateSeasonConflict)}
+                    >
+                        Search games
+                    </button>
+
+                    <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={resetFilters}
+                    >
+                        Clear filters
+                    </button>
+                </div>
+            </form>
+        </Panel>
+
+        <Panel
+            title="Game results"
+            action={
+                response?.ready !== false &&
+                response?.total != null
+                    ? <Badge>
+                        {fmt(response.total)} games
+                    </Badge>
+                    : null
+            }
+        >
+            {results.loading
+                ? <Notice>Searching MLB games…</Notice>
+                : results.error
+                    ? <Notice tone="warn">
+                        Game search is temporarily unavailable.
+                        Check your filters and try again.
+                    </Notice>
+                    : response?.ready === false
+                        ? <Notice tone="warn">
+                            Historical game records are unavailable.
+                        </Notice>
+                        : games.length
+                            ? <>
+                                <div className="game-search-grid">
+                                    {games.map(game =>
+                                        <GameSearchCard
+                                            key={game.game_id}
+                                            game={game}
+                                            onOpen={openGame}
+                                        />
+                                    )}
+                                </div>
+
+                                <div className="game-pagination">
+                                    <button
+                                        type="button"
+                                        className="secondary-button"
+                                        disabled={!response.hasPrevious}
+                                        onClick={() =>
+                                            navigatePage(
+                                                response.page - 1
+                                            )
+                                        }
+                                    >
+                                        Previous
+                                    </button>
+
+                                    <span>
+                                        Page {response.page} of
+                                        {' '}
+                                        {response.totalPages}
+                                    </span>
+
+                                    <button
+                                        type="button"
+                                        className="secondary-button"
+                                        disabled={!response.hasNext}
+                                        onClick={() =>
+                                            navigatePage(
+                                                response.page + 1
+                                            )
+                                        }
+                                    >
+                                        Next
+                                    </button>
+                                </div>
+                            </>
+                            : <Notice>
+                                No matching games.
+                                Try another team, opponent,
+                                season or date.
+                            </Notice>
+            }
+        </Panel>
+
+        {selected &&
+            <RecordModal
+                key={selectedId}
+                record={selected.record}
+                kind="game"
+                title={`${nameOr(
+                    selected.record.away_team_name,
+                    selected.record.away_team_code
+                )} vs ${nameOr(
+                    selected.record.home_team_name,
+                    selected.record.home_team_code
+                )}`}
+                status="Historical MLB game"
+                plays={selected.plays}
+                loading={selected.loading}
+                error={selected.error}
+                playsUnavailable={selected.playsUnavailable}
+                possiblyTruncated={selected.possiblyTruncated}
+                onClose={() => setSelected(null)}
+            />
+        }
+    </>;
+}
+
 function Explorer({ initialType = 'games', title = 'Game Explorer', compact = false }) {
     const [type, setType] = useState(initialType);
     const [query, setQuery] = useState('');
@@ -881,7 +1567,7 @@ function App() {
         <main className="content" id="main-content">
             {route === '/' && <Home live={live} go={go}/>}
             {route === '/live' && <Live live={live} auth={auth} go={go}/>}
-            {route === '/games' && <Explorer/>}
+            {route === '/games' && <GameExplorer/>}
             {route === '/analytics' && <Analytics/>}
             {route === '/predictions' && <Predictions live={live}/>}
             {route === '/pipeline' && <Pipeline/>}

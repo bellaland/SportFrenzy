@@ -87,7 +87,11 @@ export async function historicalPrefix(view, prefix, limit = 30) {
     if (!/^[A-Za-z0-9_|]{1,100}$/.test(prefix)) {
         const e = new Error('Invalid historical scan prefix'); e.status = 400; throw e;
     }
-    const count = Math.min(100, Math.max(1, Number(limit) || 30));
+    const maximum = view === 'game_plays' ? 1000 : 100;
+    const count = Math.min(
+        maximum,
+        Math.max(1, Math.floor(Number(limit) || 30))
+    );
     const table = await servingTable(view);
     const rows = await requestRows(table, `${encodeURIComponent(prefix)}*`, `?limit=${count}`);
     return rows.filter(r => r.rowKey.startsWith(prefix)).slice(0, count).map(r => r.data);
@@ -115,7 +119,16 @@ export async function historicalPlays(gameId, limit = 60) {
         const e = new Error('Invalid game ID'); e.status = 400; throw e;
     }
     const salt = createHash('sha256').update(gameId).digest('hex').slice(0, 1);
-    return historicalPrefix('game_plays', `${salt}|${gameId}|`, Math.min(limit, 100));
+    const rows = await historicalPrefix(
+        'game_plays',
+        `${salt}|${gameId}|`,
+        Math.min(limit, 1000)
+    );
+
+    return rows.sort((a, b) =>
+        Number(a.play_ordinal ?? 0) -
+        Number(b.play_ordinal ?? 0)
+    );
 }
 export async function catalogMetadata() {
     const ns = process.env.HBASE_NAMESPACE || 'sf';

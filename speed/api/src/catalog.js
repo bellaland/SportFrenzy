@@ -148,6 +148,206 @@ export function canonicalTeams(season = null) {
     );
 }
 
+
+// Historical Game Explorer search index.
+// Reuse the existing catalog cache and sort once per data revision.
+
+let gameSearchSource = null;
+let gameSearchRows = [];
+
+function gameSearchIndex() {
+    const rows = load('games');
+
+    if (!rows) return null;
+
+    if (gameSearchSource !== rows) {
+        gameSearchRows = [...rows].sort((a, b) =>
+            String(b.game_date || '').localeCompare(
+                String(a.game_date || '')
+            ) ||
+            String(a.game_id || '').localeCompare(
+                String(b.game_id || '')
+            )
+        );
+
+        gameSearchSource = rows;
+    }
+
+    return gameSearchRows;
+}
+
+function gameSearchError(message) {
+    const error = new Error(message);
+    error.status = 400;
+    return error;
+}
+
+function validGameDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return false;
+    }
+
+    const parsed = new Date(`${value}T00:00:00Z`);
+
+    return Number.isFinite(parsed.getTime()) &&
+        parsed.toISOString().slice(0, 10) === value;
+}
+
+function searchWords(value) {
+    return String(value ?? '')
+        .toLowerCase()
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+}
+
+function textMatches(value, query) {
+    const terms = searchWords(query);
+
+    if (!terms.length) return true;
+
+    const haystack = searchWords(value).join(' ');
+
+    return terms.every(term => haystack.includes(term));
+}
+
+function teamMatches(row, side, query) {
+    if (!query) return true;
+
+    const name = row[`${side}_team_name`];
+    const code = row[`${side}_team_code`];
+
+    return textMatches(`${name || ''} ${code || ''}`, query);
+}
+
+function matchesOpponents(row, team, opponent) {
+    return (
+        teamMatches(row, 'home', team) &&
+        teamMatches(row, 'away', opponent)
+    ) || (
+        teamMatches(row, 'away', team) &&
+        teamMatches(row, 'home', opponent)
+    );
+}
+
+export function historicalGameSummary(gameId) {
+    const rows = load('games');
+
+    return rows?.find(
+        row => row.game_id === gameId
+    ) || null;
+}
+
+export function searchHistoricalGames({
+    q = '',
+    team = '',
+    opponent = '',
+    date = '',
+    season = '',
+    page = 1,
+    limit = 24
+} = {}) {
+    for (const value of [q, team, opponent]) {
+        if (String(value).length > 100) {
+            throw gameSearchError('Search text is too long');
+        }
+    }
+
+    if (date && !validGameDate(date)) {
+        throw gameSearchError('Invalid game date');
+    }
+
+    if (season && !/^\d{4}$/.test(String(season))) {
+        throw gameSearchError('Invalid season');
+    }
+
+    if (date && season &&
+        date.slice(0, 4) !== String(season)) {
+        throw gameSearchError(
+            'Game date does not match selected season'
+        );
+    }
+
+    const requestedPage = Number(page);
+    const requestedLimit = Number(limit);
+
+    if (!Number.isSafeInteger(requestedPage) ||
+        requestedPage < 1) {
+        throw gameSearchError('Invalid page');
+    }
+
+    if (!Number.isSafeInteger(requestedLimit) ||
+        requestedLimit < 1 ||
+        requestedLimit > 50) {
+        throw gameSearchError('Invalid page size');
+    }
+
+    const rows = gameSearchIndex();
+
+    if (rows === null) {
+        return {
+            ready: false,
+            data: [],
+            total: 0,
+            page: 1,
+            limit: requestedLimit,
+            totalPages: 0
+        };
+    }
+
+    const take = requestedLimit;
+    const offset = (requestedPage - 1) * take;
+
+    if (!Number.isSafeInteger(offset)) {
+        throw gameSearchError('Invalid page offset');
+    }
+
+    let total = 0;
+    const results = [];
+
+    // Count all matches, but retain only the requested page.
+    for (const row of rows) {
+        if (date && row.game_date !== date) continue;
+
+        if (season &&
+            String(row.season) !== String(season)) continue;
+
+        if (!matchesOpponents(row, team, opponent)) continue;
+
+        const searchable = [
+            row.game_id,
+            row.home_team_name,
+            row.away_team_name,
+            row.home_team_code,
+            row.away_team_code
+        ].filter(Boolean).join(' ');
+
+        if (q && !textMatches(searchable, q)) continue;
+
+        if (total >= offset &&
+            results.length < take) {
+            results.push(row);
+        }
+
+        total++;
+    }
+
+    return {
+        ready: true,
+        data: results,
+        total,
+        page: requestedPage,
+        limit: take,
+        totalPages: Math.ceil(total / take),
+        hasPrevious: requestedPage > 1,
+        hasNext: offset + take < total
+    };
+}
+
+
 export function knownHistoricalGame(gameId) {
     if (typeof gameId !== 'string' || !gameId || gameId.length > 100) return false;
     const games = load('games');
