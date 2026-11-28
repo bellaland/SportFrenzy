@@ -1407,32 +1407,1096 @@ function Explorer({ initialType = 'games', title = 'Game Explorer', compact = fa
                                   plays={!selected.offline && selected.kind === 'game' ? (plays.data?.data || []) : []} onClose={() => setSelected(null)}/>}
     </>;
 }
+
+const PLAYER_METRICS = [
+    ['home_runs', 'Home runs'],
+    ['hits', 'Hits'],
+    ['pitching_strikeouts', 'Pitching strikeouts']
+];
+
+function profileName(row) {
+    return row?.name ||
+        row?.player_name ||
+        [row?.first_name, row?.last_name]
+            .filter(Boolean).join(' ') ||
+        'Player profile';
+}
+
+function availableNumber(value) {
+    return value !== null &&
+        value !== undefined &&
+        value !== '' &&
+        Number.isFinite(Number(value));
+}
+
+function firstAvailable(record, keys) {
+    for (const key of keys) {
+        const value = record?.[key];
+
+        if (value !== null &&
+            value !== undefined &&
+            value !== '') {
+            return value;
+        }
+    }
+
+    return null;
+}
+
+// Avoid stale responses when switching seasons,
+// profiles, tabs or search result pages.
+function useDirectoryRequest(route) {
+    const [state, setState] = useState({
+        loading: Boolean(route),
+        data: null,
+        error: ''
+    });
+
+    useEffect(() => {
+        if (!route) {
+            setState({
+                loading: false,
+                data: null,
+                error: ''
+            });
+            return;
+        }
+
+        const controller = new AbortController();
+        let active = true;
+
+        setState({
+            loading: true,
+            data: null,
+            error: ''
+        });
+
+        async function load() {
+            try {
+                const data = await fetchJson(route, {
+                    signal: controller.signal
+                });
+
+                if (active) {
+                    setState({
+                        loading: false,
+                        data,
+                        error: ''
+                    });
+                }
+            } catch (error) {
+                if (active) {
+                    setState({
+                        loading: false,
+                        data: null,
+                        error: error.message
+                    });
+                }
+            }
+        }
+
+        void load();
+
+        return () => {
+            active = false;
+            controller.abort();
+        };
+    }, [route]);
+
+    return state;
+}
+
+function ProfileStats({ items }) {
+    const rows = items.filter(
+        item => item.value != null &&
+            item.value !== ''
+    );
+
+    if (!rows.length) return null;
+
+    return <div className="profile-stats">
+        {rows.map(item =>
+            <div
+                className="profile-stat"
+                key={item.label}
+            >
+                <small>{item.label}</small>
+
+                <strong>
+                    {item.formatted ??
+                        (availableNumber(item.value)
+                            ? fmt(item.value)
+                            : String(item.value))}
+                </strong>
+            </div>
+        )}
+    </div>;
+}
+
+function ProfileDialog({
+    title,
+    subtitle,
+    children,
+    onClose
+}) {
+    useEffect(() => {
+        const handle = event => {
+            if (event.key === 'Escape') {
+                onClose();
+            }
+        };
+
+        document.addEventListener(
+            'keydown',
+            handle
+        );
+
+        return () => document.removeEventListener(
+            'keydown',
+            handle
+        );
+    }, [onClose]);
+
+    return <div
+        className="record-overlay"
+        onMouseDown={event => {
+            if (event.target === event.currentTarget) {
+                onClose();
+            }
+        }}
+    >
+        <section
+            className="record-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+        >
+            <div className="record-dialog-header">
+                <div>
+                    <span className="kicker">
+                        {subtitle}
+                    </span>
+
+                    <h2>{title}</h2>
+                </div>
+
+                <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={onClose}
+                >
+                    Close ×
+                </button>
+            </div>
+
+            {children}
+        </section>
+    </div>;
+}
+
+function TeamProfile({
+    team,
+    season,
+    onClose,
+    onGame
+}) {
+    const code = team.team_code ||
+        team.lookup_team_id;
+
+    const profile = useDirectoryRequest(
+        `/api/history/team-profile/${season}/${
+            encodeURIComponent(code)
+        }`
+    );
+
+    const gameParams = new URLSearchParams({
+        team: String(code),
+        season: String(season),
+        limit: '6'
+    });
+
+    const games = useDirectoryRequest(
+        `/api/history/game-search?${gameParams}`
+    );
+
+    const d = profile.data?.data || team;
+
+    const wins = firstAvailable(d, [
+        'wins',
+        'W'
+    ]);
+
+    const losses = firstAvailable(d, [
+        'losses',
+        'L'
+    ]);
+
+    const denominator =
+        availableNumber(wins) &&
+        availableNumber(losses)
+            ? Number(wins) + Number(losses)
+            : null;
+
+    const winRate = denominator > 0
+        ? 100 * Number(wins) / denominator
+        : null;
+
+    const items = [
+        {
+            label: 'Games',
+            value: firstAvailable(d, [
+                'games', 'G'
+            ])
+        },
+        {
+            label: 'Wins',
+            value: wins
+        },
+        {
+            label: 'Losses',
+            value: losses
+        },
+        {
+            label: 'Winning percentage',
+            value: winRate,
+            formatted: winRate == null
+                ? null
+                : `${winRate.toFixed(1)}%`
+        },
+        {
+            label: 'Runs scored',
+            value: firstAvailable(d, [
+                'runs_scored',
+                'runs_for',
+                'R'
+            ])
+        },
+        {
+            label: 'Runs allowed',
+            value: firstAvailable(d, [
+                'runs_allowed',
+                'runs_against',
+                'RA'
+            ])
+        },
+        {
+            label: 'Recorded attendance',
+            value: firstAvailable(d, [
+                'total_attendance',
+                'attendance'
+            ])
+        },
+        {
+            label: 'Average attendance',
+            value: availableNumber(
+                d.average_attendance
+            )
+                ? Math.round(
+                    Number(d.average_attendance)
+                )
+                : null
+        }
+    ];
+
+    return <ProfileDialog
+        title={d.team_name || team.team_name}
+        subtitle={`TEAM PROFILE · ${season}`}
+        onClose={onClose}
+    >
+        {profile.loading &&
+            <Notice>Loading team statistics…</Notice>}
+
+        {(profile.error ||
+            profile.data?.detailed === false) &&
+            <Notice tone="warn">
+                Detailed season statistics are
+                currently unavailable.
+            </Notice>}
+
+        <h3>{season} season overview</h3>
+
+        <ProfileStats items={items}/>
+
+        <h3>Recent games in {season}</h3>
+
+        {games.loading
+            ? <Notice>Loading game results…</Notice>
+            : games.error
+                ? <Notice tone="warn">
+                    Game results are temporarily unavailable.
+                </Notice>
+                : games.data?.data?.length
+                    ? <div className="profile-game-list">
+                        {games.data.data.map(game =>
+                            <GameSearchCard
+                                key={game.game_id}
+                                game={game}
+                                onOpen={onGame}
+                            />
+                        )}
+                    </div>
+                    : <Notice>
+                        No matching games are available.
+                    </Notice>
+        }
+    </ProfileDialog>;
+}
+
+function PlayerProfile({
+    player,
+    initialSeason,
+    seasons,
+    onClose
+}) {
+    const [season, setSeason] =
+        useState(String(initialSeason || ''));
+
+    const id = player.player_id ||
+        player.retro_player_id;
+
+    const profile = useDirectoryRequest(
+        `/api/history/player-profile/${
+            encodeURIComponent(id)
+        }?season=${encodeURIComponent(season)}`
+    );
+
+    const d = profile.data?.data || player;
+    const stats = profile.data?.stats || {};
+
+    const batting = [
+        {
+            label: 'Games',
+            value: firstAvailable(stats, [
+                'batting_games', 'games'
+            ])
+        },
+        {
+            label: 'At bats',
+            value: firstAvailable(stats, [
+                'at_bats', 'AB'
+            ])
+        },
+        {
+            label: 'Hits',
+            value: firstAvailable(stats, [
+                'hits', 'H'
+            ])
+        },
+        {
+            label: 'Home runs',
+            value: firstAvailable(stats, [
+                'home_runs', 'HR'
+            ])
+        },
+        {
+            label: 'Runs batted in',
+            value: firstAvailable(stats, [
+                'rbi', 'runs_batted_in', 'RBI'
+            ])
+        },
+        {
+            label: 'Runs scored',
+            value: firstAvailable(stats, [
+                'batting_runs', 'runs_scored', 'R'
+            ])
+        },
+        {
+            label: 'Stolen bases',
+            value: firstAvailable(stats, [
+                'stolen_bases', 'SB'
+            ])
+        }
+    ];
+
+    const hits = firstAvailable(stats, [
+        'hits', 'H'
+    ]);
+
+    const atBats = firstAvailable(stats, [
+        'at_bats', 'AB'
+    ]);
+
+    if (
+        availableNumber(hits) &&
+        availableNumber(atBats) &&
+        Number(atBats) > 0
+    ) {
+        const average =
+            Number(hits) / Number(atBats);
+
+        batting.push({
+            label: 'Batting average',
+            value: average,
+            formatted: average.toFixed(3)
+                .replace(/^0/, '')
+        });
+    }
+
+    const pitching = [
+        {
+            label: 'Pitching games',
+            value: stats.pitching_games
+        },
+        {
+            label: 'Pitching wins',
+            value: stats.pitching_wins
+        },
+        {
+            label: 'Pitching losses',
+            value: stats.pitching_losses
+        },
+        {
+            label: 'Pitching strikeouts',
+            value: stats.pitching_strikeouts
+        },
+        {
+            label: 'Saves',
+            value: stats.saves
+        },
+        {
+            label: 'Earned run average',
+            value: availableNumber(stats.era)
+                ? Number(stats.era)
+                : null,
+            formatted: availableNumber(stats.era)
+                ? Number(stats.era).toFixed(2)
+                : null
+        }
+    ];
+
+    return <ProfileDialog
+        title={profileName(d)}
+        subtitle="PLAYER PROFILE"
+        onClose={onClose}
+    >
+        <h3>Career information</h3>
+
+        <ProfileStats items={[
+            {
+                label: 'MLB debut',
+                value: d.debut || d.debut_date
+            },
+            {
+                label: 'Last recorded MLB game',
+                value: d.final_game
+            },
+            {
+                label: 'Birth date',
+                value: d.birth_date
+            },
+            {
+                label: 'Bats',
+                value: d.bats
+            },
+            {
+                label: 'Throws',
+                value: d.throws
+            }
+        ]}/>
+
+        <div className="profile-season-control">
+            <label>
+                Season statistics
+
+                <select
+                    value={season}
+                    onChange={event =>
+                        setSeason(event.target.value)
+                    }
+                >
+                    {seasons.map(year =>
+                        <option
+                            key={year}
+                            value={year}
+                        >
+                            {year}
+                        </option>
+                    )}
+                </select>
+            </label>
+        </div>
+
+        {profile.loading &&
+            <Notice>Loading player information…</Notice>}
+
+        {profile.error &&
+            <Notice tone="warn">
+                Additional player information is
+                temporarily unavailable.
+            </Notice>}
+
+        {!profile.loading &&
+            !profile.error &&
+            profile.data &&
+            !profile.data.statsAvailable &&
+            <Notice>
+                {profile.data.statsUnavailable
+                    ? 'Season statistics are temporarily unavailable.'
+                    : 'No recorded statistics for this player in the selected season.'}
+            </Notice>}
+
+        {profile.data?.statsAvailable && <>
+            {stats.team_name &&
+                <p className="muted">
+                    Team: {stats.team_name}
+                </p>
+            }
+
+            {batting.some(item =>
+                item.value != null
+            ) && <>
+                <h3>Batting statistics</h3>
+                <ProfileStats items={batting}/>
+            </>}
+
+            {pitching.some(item =>
+                item.value != null
+            ) && <>
+                <h3>Pitching statistics</h3>
+                <ProfileStats items={pitching}/>
+            </>}
+        </>}
+    </ProfileDialog>;
+}
+
+function DirectoryPagination({
+    result,
+    onPage
+}) {
+    if (!result?.totalPages ||
+        result.totalPages <= 1) {
+        return null;
+    }
+
+    return <div className="game-pagination">
+        <button
+            type="button"
+            className="secondary-button"
+            disabled={!result.hasPrevious}
+            onClick={() =>
+                onPage(result.page - 1)
+            }
+        >
+            Previous
+        </button>
+
+        <span>
+            Page {result.page} of {result.totalPages}
+        </span>
+
+        <button
+            type="button"
+            className="secondary-button"
+            disabled={!result.hasNext}
+            onClick={() =>
+                onPage(result.page + 1)
+            }
+        >
+            Next
+        </button>
+    </div>;
+}
+
 function Analytics() {
-    const [season, setSeason] = useState('2025');
-    const [metric, setMetric] = useState('home_runs');
-    const [leaderboard, load] = useRequest();
-    const [selected, setSelected] = useState(null);
-    const [playerDetail, loadPlayer] = useRequest();
-    const openPlayer = row => { setSelected(row); void loadPlayer(`/api/history/players/${encodeURIComponent(row.player_id)}`); };
+    const overview = useDirectoryRequest(
+        '/api/overview'
+    );
+
+    const [tab, setTab] = useState('teams');
+    const [season, setSeason] = useState('');
+    const [metric, setMetric] =
+        useState('home_runs');
+
+    const [query, setQuery] = useState('');
+    const [submitted, setSubmitted] =
+        useState('');
+
+    const [page, setPage] = useState(1);
+    const [selected, setSelected] =
+        useState(null);
+
+    const [selectedGame, setSelectedGame] =
+        useState(null);
+
+    const years = [
+        ...(overview.data?.data?.seasons || [])
+    ].map(row => String(row.season))
+        .sort((a, b) => Number(b) - Number(a));
+
+    const selectedSeason = season ||
+        String(
+            overview.data?.data?.lastSeason ||
+            years[0] || ''
+        );
+
+    const params = new URLSearchParams({
+        q: submitted,
+        page: String(page),
+        limit: tab === 'teams' ? '50' : '24'
+    });
+
+    if (tab === 'teams' && selectedSeason) {
+        params.set('season', selectedSeason);
+    }
+
+    const directoryRoute = tab === 'teams'
+        ? selectedSeason
+            ? `/api/history/teams?${params}`
+            : null
+        : tab === 'players'
+            ? `/api/history/players?${params}`
+            : null;
+
+    const directory = useDirectoryRequest(
+        directoryRoute
+    );
+
+    const leaderboard = useDirectoryRequest(
+        tab === 'leaders' && selectedSeason
+            ? `/api/history/leaderboard?season=${
+                encodeURIComponent(selectedSeason)
+            }&metric=${
+                encodeURIComponent(metric)
+            }&limit=20`
+            : null
+    );
+
+    const metricName = PLAYER_METRICS.find(
+        item => item[0] === metric
+    )?.[1] || 'Statistic';
+
+    function changeTab(value) {
+        setTab(value);
+        setQuery('');
+        setSubmitted('');
+        setPage(1);
+        setSelected(null);
+        setSelectedGame(null);
+    }
+
+    function search(event) {
+        event.preventDefault();
+        setPage(1);
+        setSubmitted(query.trim());
+    }
+
+    const rows = directory.data?.data || [];
+    const leaders = leaderboard.data?.data || [];
+
+    const gameId = selectedGame?.game_id;
+
+    const gameDetail = useDirectoryRequest(
+        gameId
+            ? `/api/history/games/${
+                encodeURIComponent(gameId)
+            }`
+            : null
+    );
+
+    const gamePlays = useDirectoryRequest(
+        gameId
+            ? `/api/history/games/${
+                encodeURIComponent(gameId)
+            }/plays?limit=1000`
+            : null
+    );
+
     return <>
-        <Heading kicker="MLB STATISTICS" title="Teams & Players" desc="Compare baseball seasons, look up players, and explore team records." />
-        <Panel title="Player leaderboard" action={<Badge>Season stats</Badge>}>
-            <form className="form-grid" onSubmit={e => { e.preventDefault(); void load(`/api/history/leaderboard?season=${season}&metric=${metric}&limit=20`); }}>
-                <label>Season<input value={season} onChange={e => setSeason(e.target.value)} maxLength={4} inputMode="numeric"/></label>
-                <label>Metric<select value={metric} onChange={e => setMetric(e.target.value)}><option value="home_runs">Home runs</option><option value="hits">Hits</option><option value="pitching_strikeouts">Pitching strikeouts</option></select></label>
-                <div className="align-bottom"><button type="submit">Load leaderboard</button></div>
+        <Heading
+            kicker="MLB STATISTICS"
+            title="Teams & Players"
+            desc="Explore your favorite teams,
+                player profiles and seasonal leaders."
+        />
+
+        <div
+            className="analytics-tabs"
+            role="group"
+            aria-label="Statistics category"
+        >
+            {[
+                ['teams', 'Teams'],
+                ['players', 'Players'],
+                ['leaders', 'Leaderboard']
+            ].map(([value, label]) =>
+                <button
+                    type="button"
+                    key={value}
+                    aria-pressed={tab === value}
+                    className={
+                        tab === value
+                            ? 'analytics-tab active'
+                            : 'analytics-tab'
+                    }
+                    onClick={() => changeTab(value)}
+                >
+                    {label}
+                </button>
+            )}
+        </div>
+
+        <Panel title={
+            tab === 'teams'
+                ? 'Explore MLB teams'
+                : tab === 'players'
+                    ? 'Find a player'
+                    : 'Season leaderboard'
+        }>
+            <form
+                className="form-grid"
+                onSubmit={search}
+            >
+                <label>
+                    {tab === 'players'
+                        ? 'Profile statistics season'
+                        : 'Season'}
+
+                    <select
+                        value={selectedSeason}
+                        disabled={!years.length}
+                        onChange={event => {
+                            setSeason(event.target.value);
+                            setPage(1);
+                            setSelected(null);
+                        }}
+                    >
+                        {!years.length &&
+                            <option value="">
+                                Loading seasons…
+                            </option>
+                        }
+
+                        {years.map(year =>
+                            <option
+                                key={year}
+                                value={year}
+                            >
+                                {year}
+                            </option>
+                        )}
+                    </select>
+                </label>
+
+                {tab === 'leaders'
+                    ? <label>
+                        Statistic
+
+                        <select
+                            value={metric}
+                            onChange={event =>
+                                setMetric(event.target.value)
+                            }
+                        >
+                            {PLAYER_METRICS.map(
+                                ([value, label]) =>
+                                    <option
+                                        key={value}
+                                        value={value}
+                                    >
+                                        {label}
+                                    </option>
+                            )}
+                        </select>
+                    </label>
+
+                    : <>
+                        <label>
+                            {tab === 'teams'
+                                ? 'Team name'
+                                : 'Player name'}
+
+                            <input
+                                maxLength={100}
+                                value={query}
+                                onChange={event =>
+                                    setQuery(event.target.value)
+                                }
+                                placeholder={
+                                    tab === 'teams'
+                                        ? 'New York Yankees'
+                                        : 'Aaron Judge'
+                                }
+                            />
+                        </label>
+
+                        <div className="wide game-filter-actions">
+                            <button type="submit">
+                                Search {tab}
+                            </button>
+
+                            <button
+                                type="button"
+                                className="secondary-button"
+                                onClick={() => {
+                                    setQuery('');
+                                    setSubmitted('');
+                                    setPage(1);
+                                }}
+                            >
+                                Clear
+                            </button>
+                        </div>
+                    </>
+                }
             </form>
-            {leaderboard.data?.data?.length ? <div className="table-wrap"><table><thead><tr><th>Rank</th><th>Player</th><th>Season</th><th>Metric</th><th>Value</th><th>Record</th></tr></thead><tbody>{leaderboard.data.data.map((x,i) =>
-                <tr key={`${x.player_id}-${i}`}><td>{x.rank ?? i+1}</td><td>{x.player_name || 'Player'}</td><td>{x.season}</td><td>{x.metric}</td><td>{x.value}</td>
-                    <td><button className="text-button" onClick={() => openPlayer(x)}>Player profile</button></td></tr>)}</tbody></table></div> : <Loader state={leaderboard} empty="Choose a season and statistic to see the leaders."/>}
+
+            {overview.error &&
+                <Notice tone="warn">
+                    Season information is temporarily
+                    unavailable.
+                </Notice>
+            }
+
+            {tab === 'players' &&
+                <p className="muted">
+                    Search the historical player directory.
+                    The selected season determines which
+                    statistics appear in each player profile.
+                </p>
+            }
         </Panel>
-        {selected && <RecordModal record={playerDetail.data?.data || selected} kind="player" title={selected.player_name || 'Player profile'}
-                                  loading={playerDetail.loading} error={playerDetail.error} status="Player profile"
-                                  onClose={() => setSelected(null)}/>}
-        <Explorer initialType="teams" compact/>
-        
+
+        {tab !== 'leaders' &&
+            <Panel
+                title={tab === 'teams'
+                    ? `${selectedSeason} teams`
+                    : 'Player directory'}
+                action={
+                    directory.data?.ready &&
+                    <Badge>
+                        {fmt(directory.data.total)}
+                        {' '}
+                        {tab}
+                    </Badge>
+                }
+            >
+                {directory.loading
+                    ? <Notice>Loading {tab}…</Notice>
+                    : directory.error ||
+                        directory.data?.ready === false
+                        ? <Notice tone="warn">
+                            Records are temporarily unavailable.
+                        </Notice>
+                        : rows.length
+                            ? <>
+                                <div className="directory-grid">
+                                    {rows.map((row, i) =>
+                                        <article
+                                            className="directory-card"
+                                            key={
+                                                row.canonical_team_id ||
+                                                row.player_id ||
+                                                i
+                                            }
+                                        >
+                                            <div className="directory-identity">
+                                                <span
+                                                    className="directory-mark"
+                                                    aria-hidden="true"
+                                                >
+                                                    {tab === 'teams'
+                                                        ? row.team_code ||
+                                                            'MLB'
+                                                        : profileName(row)
+                                                            .split(/\s+/)
+                                                            .slice(0, 2)
+                                                            .map(n => n[0])
+                                                            .join('')
+                                                    }
+                                                </span>
+
+                                                <div>
+                                                    <h3>
+                                                        {tab === 'teams'
+                                                            ? row.team_name
+                                                            : profileName(row)}
+                                                    </h3>
+
+                                                    <small>
+                                                        {tab === 'teams'
+                                                            ? `${row.season} season`
+                                                            : 'MLB player'}
+                                                    </small>
+                                                </div>
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                className="text-button"
+                                                onClick={() =>
+                                                    setSelected({
+                                                        kind: tab,
+                                                        row
+                                                    })
+                                                }
+                                            >
+                                                {tab === 'teams'
+                                                    ? 'Team profile'
+                                                    : 'Player profile'}
+                                            </button>
+                                        </article>
+                                    )}
+                                </div>
+
+                                <DirectoryPagination
+                                    result={directory.data}
+                                    onPage={setPage}
+                                />
+                            </>
+
+                            : <Notice>
+                                No matching records found.
+                            </Notice>
+                }
+            </Panel>
+        }
+
+        {tab === 'leaders' &&
+            <Panel
+                title={`${selectedSeason} ${metricName.toLowerCase()} leaders`}
+                action={<Badge>Season statistics</Badge>}
+            >
+                {leaderboard.loading
+                    ? <Notice>Loading leaderboard…</Notice>
+                    : leaderboard.error
+                        ? <Notice tone="warn">
+                            Leaderboard statistics are
+                            temporarily unavailable.
+                        </Notice>
+                        : leaders.length
+                            ? <div className="table-wrap">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Rank</th>
+                                            <th>Player</th>
+                                            <th>Season</th>
+                                            <th>{metricName}</th>
+                                            <th>Profile</th>
+                                        </tr>
+                                    </thead>
+
+                                    <tbody>
+                                        {leaders.map((row, i) =>
+                                            <tr key={
+                                                `${row.player_id}-${i}`
+                                            }>
+                                                <td>
+                                                    {row.rank ?? i + 1}
+                                                </td>
+
+                                                <td>
+                                                    <button
+                                                        type="button"
+                                                        className="text-button"
+                                                        onClick={() =>
+                                                            setSelected({
+                                                                kind: 'players',
+                                                                row
+                                                            })
+                                                        }
+                                                    >
+                                                        {profileName(row)}
+                                                    </button>
+                                                </td>
+
+                                                <td>{row.season}</td>
+
+                                                <td>
+                                                    <strong>
+                                                        {fmt(row.value)}
+                                                    </strong>
+                                                </td>
+
+                                                <td>
+                                                    <button
+                                                        type="button"
+                                                        className="secondary-button"
+                                                        onClick={() =>
+                                                            setSelected({
+                                                                kind: 'players',
+                                                                row
+                                                            })
+                                                        }
+                                                    >
+                                                        View
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                            : <Notice>
+                                No leaderboard records are
+                                available for this season.
+                            </Notice>
+                }
+            </Panel>
+        }
+
+        {selected?.kind === 'teams' &&
+            !selectedGame &&
+            <TeamProfile
+                key={
+                    selected.row.canonical_team_id ||
+                    selected.row.team_code
+                }
+                team={selected.row}
+                season={selectedSeason}
+                onClose={() => setSelected(null)}
+                onGame={setSelectedGame}
+            />
+        }
+
+        {selected?.kind === 'players' &&
+            <PlayerProfile
+                key={selected.row.player_id}
+                player={selected.row}
+                initialSeason={selectedSeason}
+                seasons={years}
+                onClose={() => setSelected(null)}
+            />
+        }
+
+        {selectedGame &&
+            <RecordModal
+                key={gameId}
+                kind="game"
+                record={{
+                    ...selectedGame,
+                    ...(gameDetail.data?.data || {})
+                }}
+                title={`${nameOr(
+                    selectedGame.away_team_name,
+                    selectedGame.away_team_code
+                )} vs ${nameOr(
+                    selectedGame.home_team_name,
+                    selectedGame.home_team_code
+                )}`}
+                loading={
+                    gameDetail.loading ||
+                    gamePlays.loading
+                }
+                error={
+                    gameDetail.error ||
+                    (gameDetail.data?.detailed === false
+                        ? 'Additional details unavailable'
+                        : '')
+                }
+                plays={gamePlays.data?.data || []}
+                playsUnavailable={
+                    Boolean(gamePlays.error)
+                }
+                possiblyTruncated={
+                    gamePlays.data?.possiblyTruncated
+                }
+                onClose={() => setSelectedGame(null)}
+            />
+        }
     </>;
 }
+
 function Predictions({ live }) {
     const [forecasts, loadForecasts] = useRequest();
     const [selectedEvent, setSelectedEvent] = useState('');

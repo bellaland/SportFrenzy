@@ -1315,3 +1315,160 @@ tr:hover td {
         gap: 8px;
     }
 }
+
+
+/* SportFrenzy Teams and Players */
+
+.analytics-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 18px 0;
+}
+
+.analytics-tabs .analytics-tab {
+    background: #ffffff;
+    color: #081f43;
+    border: 1px solid #cbd7e7;
+    border-radius: 9px;
+    padding: 11px 22px;
+    font-weight: 650;
+}
+
+.analytics-tabs .analytics-tab.active {
+    background: #114b91;
+    color: #ffffff;
+    border-color: #114b91;
+    box-shadow: inset 0 -3px 0 #b92437;
+}
+
+.directory-grid {
+    display: grid;
+    grid-template-columns:
+        repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+    gap: 14px;
+}
+
+.directory-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 18px;
+    padding: 19px;
+    background: #ffffff;
+    border: 1px solid #dce6f4;
+    border-radius: 12px;
+    box-shadow: 0 3px 12px rgba(8,31,67,.05);
+}
+
+.directory-identity {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    width: 100%;
+}
+
+.directory-identity > div {
+    min-width: 0;
+}
+
+.directory-identity h3 {
+    margin: 0 0 5px;
+    color: #081f43;
+    overflow-wrap: anywhere;
+}
+
+.directory-identity small {
+    color: #63748b;
+}
+
+.directory-mark {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex: 0 0 48px;
+    height: 48px;
+    background: #114b91;
+    color: #ffffff;
+    border-radius: 10px;
+    border-bottom: 3px solid #b92437;
+    font-size: 14px;
+    font-weight: 750;
+}
+
+.profile-stats {
+    display: grid;
+    grid-template-columns:
+        repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+    gap: 12px;
+    margin: 15px 0 24px;
+}
+
+.profile-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 15px;
+    border-radius: 10px;
+    background: #f4f7fc;
+    border: 1px solid #dce6f4;
+    overflow-wrap: anywhere;
+}
+
+.profile-stat small {
+    color: #52647d;
+}
+
+.profile-stat strong {
+    color: #114b91;
+    font-size: 23px;
+}
+
+.profile-season-control {
+    margin: 16px 0;
+}
+
+.profile-season-control label {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    color: #081f43;
+    font-weight: 600;
+}
+
+.profile-season-control select {
+    max-width: 250px;
+    padding: 10px 14px;
+    border: 1px solid #c7d7eb;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #081f43;
+}
+
+.profile-game-list {
+    display: grid;
+    grid-template-columns:
+        repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    gap: 13px;
+}
+
+@media (max-width: 540px) {
+    .analytics-tabs {
+        gap: 6px;
+    }
+
+    .analytics-tabs .analytics-tab {
+        flex: 1 1 auto;
+        padding: 10px 12px;
+    }
+
+    .directory-grid,
+    .profile-game-list {
+        grid-template-columns: 1fr;
+    }
+
+    .profile-stat strong {
+        font-size: 20px;
+    }
+}
