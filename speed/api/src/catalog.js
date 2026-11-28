@@ -348,6 +348,304 @@ export function searchHistoricalGames({
 }
 
 
+
+// ============================================================
+// Team and player directory
+// ============================================================
+
+let playerDirectorySource = null;
+let playerDirectoryRows = [];
+let playerIdentityIndex = new Map();
+
+function directoryError(message) {
+    const error = new Error(message);
+    error.status = 400;
+    return error;
+}
+
+function directoryText(value) {
+    return String(value ?? '')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+}
+
+function directoryMatches(values, query) {
+    const terms = directoryText(query)
+        .split(/\s+/)
+        .filter(Boolean);
+
+    const text = values.map(directoryText).join(' ');
+
+    return terms.every(term => text.includes(term));
+}
+
+function playerName(row) {
+    return row.name ||
+        [row.first_name, row.last_name]
+            .filter(Boolean).join(' ') ||
+        row.player_name ||
+        'Unknown player';
+}
+
+function playerIds(row) {
+    return [...new Set([
+        row.player_id,
+        row.retro_player_id
+    ].filter(Boolean).map(String))];
+}
+
+// Merge only records connected by explicit identifiers.
+// Never merge different players simply because their names match.
+export function canonicalPlayers() {
+    const rows = load('players');
+
+    if (rows === null) return null;
+
+    if (playerDirectorySource === rows) {
+        return playerDirectoryRows;
+    }
+
+    const parent = new Map();
+
+    function find(id) {
+        if (!parent.has(id)) parent.set(id, id);
+
+        let root = id;
+
+        while (parent.get(root) !== root) {
+            root = parent.get(root);
+        }
+
+        while (parent.get(id) !== id) {
+            const next = parent.get(id);
+            parent.set(id, root);
+            id = next;
+        }
+
+        return root;
+    }
+
+    function union(a, b) {
+        const left = find(a);
+        const right = find(b);
+
+        if (left !== right) {
+            parent.set(right, left);
+        }
+    }
+
+    for (const row of rows) {
+        const ids = playerIds(row);
+
+        if (!ids.length) continue;
+
+        find(ids[0]);
+
+        for (const id of ids.slice(1)) {
+            union(ids[0], id);
+        }
+    }
+
+    const groups = new Map();
+
+    for (const row of rows) {
+        const ids = playerIds(row);
+
+        if (!ids.length) continue;
+
+        const root = find(ids[0]);
+
+        if (!groups.has(root)) {
+            groups.set(root, []);
+        }
+
+        groups.get(root).push(row);
+    }
+
+    playerIdentityIndex = new Map();
+
+    playerDirectoryRows = [...groups.values()]
+        .map(records => {
+            const preferred = records.find(
+                row => row.player_id &&
+                    row.retro_player_id &&
+                    row.player_id !== row.retro_player_id
+            ) || records[0];
+
+            const ids = [...new Set(
+                records.flatMap(playerIds)
+            )];
+
+            const merged = {};
+
+            for (const row of records) {
+                for (const [key, value] of Object.entries(row)) {
+                    if (
+                        value != null &&
+                        value !== '' &&
+                        (merged[key] == null ||
+                            merged[key] === '')
+                    ) {
+                        merged[key] = value;
+                    }
+                }
+            }
+
+            for (const [key, value] of Object.entries(preferred)) {
+                if (value != null && value !== '') {
+                    merged[key] = value;
+                }
+            }
+
+            const result = {
+                ...merged,
+                player_id: preferred.player_id ||
+                    preferred.retro_player_id,
+                name: playerName(merged),
+                source_ids: ids,
+                aliases: [...new Set(
+                    records.map(playerName)
+                )]
+            };
+
+            for (const id of ids) {
+                playerIdentityIndex.set(id, result);
+            }
+
+            return result;
+        });
+
+    playerDirectoryRows.sort((a, b) =>
+        a.name.localeCompare(b.name) ||
+        String(a.player_id).localeCompare(
+            String(b.player_id)
+        )
+    );
+
+    playerDirectorySource = rows;
+
+    return playerDirectoryRows;
+}
+
+export function canonicalPlayer(playerId) {
+    const rows = canonicalPlayers();
+
+    if (rows === null) return null;
+
+    return playerIdentityIndex.get(
+        String(playerId)
+    ) || null;
+}
+
+export function canonicalTeamById(
+    season,
+    teamId
+) {
+    const rows = canonicalTeams(season);
+
+    if (rows === null) return null;
+
+    const key = String(teamId).toUpperCase();
+
+    return rows.find(row =>
+        String(row.team_code || '')
+            .toUpperCase() === key ||
+        String(row.lookup_team_id || '')
+            .toUpperCase() === key ||
+        (row.source_ids || []).some(source =>
+            String(source.id).toUpperCase() === key
+        )
+    ) || null;
+}
+
+export function searchDirectory({
+    type,
+    season = '',
+    q = '',
+    page = 1,
+    limit = 30
+} = {}) {
+    if (!['teams', 'players'].includes(type)) {
+        throw directoryError(
+            'Invalid directory category'
+        );
+    }
+
+    if (String(q).length > 100) {
+        throw directoryError(
+            'Search text is too long'
+        );
+    }
+
+    if (type === 'teams' &&
+        !/^\d{4}$/.test(String(season))) {
+        throw directoryError(
+            'Invalid team season'
+        );
+    }
+
+    const number = Number(page);
+    const size = Number(limit);
+
+    if (
+        !Number.isSafeInteger(number) ||
+        number < 1 ||
+        !Number.isSafeInteger(size) ||
+        size < 1 ||
+        size > 50 ||
+        !Number.isSafeInteger((number - 1) * size)
+    ) {
+        throw directoryError(
+            'Invalid directory pagination'
+        );
+    }
+
+    const rows = type === 'teams'
+        ? canonicalTeams(season)
+        : canonicalPlayers();
+
+    if (rows === null) {
+        return {
+            ready: false,
+            data: [],
+            total: 0,
+            page: number,
+            totalPages: 0
+        };
+    }
+
+    const matched = rows.filter(row =>
+        directoryMatches([
+            type === 'teams'
+                ? row.team_name
+                : row.name,
+            row.first_name,
+            row.last_name,
+            row.team_code,
+            row.lookup_team_id,
+            row.player_id,
+            row.retro_player_id,
+            ...(row.aliases || [])
+        ], q)
+    );
+
+    const offset = (number - 1) * size;
+
+    return {
+        ready: true,
+        data: matched.slice(offset, offset + size),
+        total: matched.length,
+        page: number,
+        limit: size,
+        totalPages: Math.ceil(matched.length / size),
+        hasPrevious: number > 1,
+        hasNext: offset + size < matched.length
+    };
+}
+
 export function knownHistoricalGame(gameId) {
     if (typeof gameId !== 'string' || !gameId || gameId.length > 100) return false;
     const games = load('games');

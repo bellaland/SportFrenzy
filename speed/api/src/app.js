@@ -1,4 +1,9 @@
 import http from 'node:http';
+import {
+    canonicalPlayer,
+    canonicalTeamById,
+    searchDirectory
+} from './catalog.js';
 import { FeedStore } from './store.js';
 import { historicalGame, historicalView, historicalGamesOnDate, historicalLeaderboard, activeSnapshot, historicalPlays, catalogMetadata } from './hbase.js';
 import { catalogStatus, overviewCatalog, modelMetrics, searchCatalog, recentCatalogGames, forecastCatalog, knownHistoricalGame, playerDisplayName,
@@ -6,6 +11,60 @@ import { catalogStatus, overviewCatalog, modelMetrics, searchCatalog, recentCata
 } from './catalog.js';
 import { localFeedbackEnabled, feedbackSummary, submitFeedback } from './feedback.js';
 import { authConfiguration, requireUser } from './auth.js';
+
+
+function validProfileId(value) {
+    return /^[A-Za-z0-9_-]{1,128}$/.test(
+        String(value)
+    );
+}
+
+function mergeAvailableFields(records) {
+    const result = {};
+
+    for (const row of records) {
+        if (!row || typeof row !== 'object') continue;
+
+        for (const [key, value] of Object.entries(row)) {
+            if (value != null && value !== '') {
+                result[key] = value;
+            }
+        }
+    }
+
+    return result;
+}
+
+// Try known source aliases, without guessing identifiers.
+async function findHistoricalProfile(view, keys) {
+    let failure = null;
+    let receivedResponse = false;
+
+    for (const key of [...new Set(keys)]) {
+        try {
+            const record = await historicalView(view, key);
+            receivedResponse = true;
+
+            if (record) {
+                return {
+                    record,
+                    unavailable: false
+                };
+            }
+        } catch (error) {
+            if (error.status === 400) throw error;
+
+            failure = error;
+        }
+    }
+
+    return {
+        record: null,
+        unavailable: Boolean(
+            failure && !receivedResponse
+        )
+    };
+}
 
 export function createApp({ store = new FeedStore(), devToken = process.env.DEV_TOKEN || '',
                               webOrigin = process.env.WEB_ORIGIN || 'http://localhost:5173',
@@ -277,6 +336,229 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                     });
                 }
             }
+
+            // Team directory: canonical teams for a selected season.
+            if (
+                req.method === 'GET' &&
+                path === '/api/history/teams'
+            ) {
+                return send(200, searchDirectory({
+                    type: 'teams',
+                    season: base.searchParams.get('season') ||
+                        String(overviewCatalog()?.lastSeason || ''),
+                    q: base.searchParams.get('q') || '',
+                    page: base.searchParams.get('page') || '1',
+                    limit: base.searchParams.get('limit') || '50'
+                }));
+            }
+
+            // Career player directory; season selection applies
+            // to the player statistics and leaderboard, not identity.
+            if (
+                req.method === 'GET' &&
+                path === '/api/history/players'
+            ) {
+                return send(200, searchDirectory({
+                    type: 'players',
+                    q: base.searchParams.get('q') || '',
+                    page: base.searchParams.get('page') || '1',
+                    limit: base.searchParams.get('limit') || '24'
+                }));
+            }
+
+            const teamProfileRoute = path.match(
+                /^\/api\/history\/team-profile\/(\d{4})\/([^/]+)$/
+            );
+
+            if (
+                req.method === 'GET' &&
+                teamProfileRoute
+            ) {
+                const season = teamProfileRoute[1];
+                const id = decodeURIComponent(
+                    teamProfileRoute[2]
+                );
+
+                if (!validProfileId(id)) {
+                    return send(400, {
+                        error: 'Invalid team identifier'
+                    });
+                }
+
+                const team = canonicalTeamById(
+                    season,
+                    id
+                );
+
+                if (!team) {
+                    return send(404, {
+                        error: 'Team not found for this season'
+                    });
+                }
+
+                const sourceIds = (
+                    team.source_ids || []
+                ).filter(source =>
+                    ['retro', 'lahman'].includes(
+                        source.system
+                    ) && validProfileId(source.id)
+                );
+
+                const lookups = sourceIds.map(source => ({
+                    system: source.system,
+                    key: `${source.system}|${source.id}|${season}`
+                }));
+
+                const results = await Promise.allSettled(
+                    lookups.map(source =>
+                        historicalView(
+                            'team_season',
+                            source.key
+                        )
+                    )
+                );
+
+                const records = results.map((result, i) => ({
+                    system: lookups[i].system,
+                    record: result.status === 'fulfilled'
+                        ? result.value
+                        : null
+                }));
+
+                // Prefer Retrosheet for overlapping game-based
+                // counts. Fill missing values from Lahman.
+                const stats = mergeAvailableFields([
+                    records.find(r =>
+                        r.system === 'lahman'
+                    )?.record,
+                    records.find(r =>
+                        r.system === 'retro'
+                    )?.record
+                ]);
+
+                const detailed = records.some(
+                    item => Boolean(item.record)
+                );
+
+                return send(200, {
+                    data: {
+                        ...team,
+                        ...stats,
+
+                        // Keep the normalized display identity.
+                        team_name: team.team_name,
+                        season: Number(season),
+                        canonical_team_id:
+                            team.canonical_team_id
+                    },
+                    detailed,
+                    partial: results.some(
+                        result => result.status === 'rejected'
+                    )
+                });
+            }
+
+            const playerProfileRoute = path.match(
+                /^\/api\/history\/player-profile\/([^/]+)$/
+            );
+
+            if (
+                req.method === 'GET' &&
+                playerProfileRoute
+            ) {
+                const id = decodeURIComponent(
+                    playerProfileRoute[1]
+                );
+
+                if (!validProfileId(id)) {
+                    return send(400, {
+                        error: 'Invalid player identifier'
+                    });
+                }
+
+                const season =
+                    base.searchParams.get('season') || '';
+
+                if (season && !/^\d{4}$/.test(season)) {
+                    return send(400, {
+                        error: 'Invalid player season'
+                    });
+                }
+
+                const player = canonicalPlayer(id);
+
+                const ids = [...new Set([
+                    id,
+                    ...(player?.source_ids || [])
+                ])].filter(validProfileId);
+
+                const [profile, seasonStats] =
+                    await Promise.all([
+                        findHistoricalProfile(
+                            'player_profile',
+                            ids
+                        ),
+
+                        season
+                            ? findHistoricalProfile(
+                                'player_stats',
+                                ids.map(value =>
+                                    `${value}|${season}`
+                                )
+                            )
+                            : Promise.resolve({
+                                record: null,
+                                unavailable: false
+                            })
+                    ]);
+
+                if (!player && !profile.record &&
+                    !seasonStats.record) {
+
+                    if (
+                        profile.unavailable ||
+                        seasonStats.unavailable
+                    ) {
+                        return send(503, {
+                            error: 'Player information unavailable'
+                        });
+                    }
+
+                    return send(404, {
+                        error: 'Player not found'
+                    });
+                }
+
+                return send(200, {
+                    data: {
+                        ...mergeAvailableFields([
+                            player,
+                            profile.record
+                        ]),
+                        player_id: player?.player_id || id,
+                        name: player?.name ||
+                            profile.record?.name ||
+                            playerDisplayName(id) ||
+                            null
+                    },
+
+                    season: season
+                        ? Number(season)
+                        : null,
+
+                    stats: seasonStats.record,
+
+                    profileAvailable:
+                        Boolean(profile.record),
+
+                    statsAvailable:
+                        Boolean(seasonStats.record),
+
+                    statsUnavailable:
+                        seasonStats.unavailable
+                });
+            }
+
             if (req.method === 'GET' && path.startsWith('/api/history/players/')) {
                 const playerId = decodeURIComponent(path.slice('/api/history/players/'.length));
                 if (!playerId || playerId.length > 128 || playerId.includes('/')) return send(400, { error: 'Invalid player ID' });
