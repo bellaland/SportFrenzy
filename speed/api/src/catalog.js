@@ -1,0 +1,111 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const defaultDir = fileURLToPath(new URL('../catalog/', import.meta.url));
+const files = { games: 'games.ndjson', players: 'players.ndjson', teams: 'teams.ndjson' };
+const cache = new Map();
+
+export function catalogDirectory() { return process.env.HISTORY_CATALOG_DIR || defaultDir; }
+
+function readJson(name) {
+    try { return JSON.parse(fs.readFileSync(path.join(catalogDirectory(), name), 'utf8')); }
+    catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+export function overviewCatalog() { return readJson('overview.json'); }
+export function modelMetrics() { return readJson('model_metrics.json'); }
+
+export function forecastCatalog() {
+    const exportData = readJson('forecast_predictions.json');
+    if (!exportData || exportData.status !== 'model_inference' || !Array.isArray(exportData.predictions)) return null;
+    return { ...exportData, predictions: exportData.predictions.filter(p =>
+            p && typeof p.eventId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.gameDate)
+            && Number.isFinite(p.predictedAttendance) && p.predictedAttendance > 0
+            && p.model === 'gradient_boosted_trees'
+            && (p.homeWinProbability == null && p.awayWinProbability == null ||
+                (Number.isFinite(p.homeWinProbability) && Number.isFinite(p.awayWinProbability) &&
+                 p.homeWinProbability >= 0 && p.homeWinProbability <= 1 &&
+                 p.awayWinProbability >= 0 && p.awayWinProbability <= 1 &&
+                 Math.abs(p.homeWinProbability + p.awayWinProbability - 1) < 0.002))) };
+}
+
+
+function load(type) {
+    const file = path.join(catalogDirectory(), files[type]);
+    if (!files[type]) throw new Error('Invalid search category');
+    let stat;
+    try { stat = fs.statSync(file); }
+    catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    const saved = cache.get(type);
+    if (saved?.mtimeMs === stat.mtimeMs && saved.size === stat.size) return saved.rows;
+    const rows = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((line, i) => {
+        try { return JSON.parse(line); }
+        catch { throw new Error(`Malformed catalog ${type}, line ${i + 1}`); }
+    });
+    cache.set(type, { mtimeMs: stat.mtimeMs, size: stat.size, rows });
+    return rows;
+}
+export function knownHistoricalGame(gameId) {
+    if (typeof gameId !== 'string' || !gameId || gameId.length > 100) return false;
+    const games = load('games');
+    return Boolean(games?.some(game => game.game_id === gameId));
+}
+
+export function playerDisplayName(playerId) {
+    if (!playerId) return null;
+    const rows = load('players');
+    const key = String(playerId);
+    const match = rows?.find(row => String(row.player_id || '') === key ||
+        String(row.retro_player_id || '') === key);
+    return match?.name || [match?.first_name, match?.last_name].filter(Boolean).join(' ') || null;
+}
+
+export function catalogStatus() {
+    return Object.fromEntries(Object.keys(files).map(k => [k, Boolean(load(k))]));
+}
+function clean(text) { return String(text ?? '').toLowerCase().trim().replace(/\s+/g, ' '); }
+export function searchCatalog({ type = 'games', q = '', date = '', season = '', limit = 30 }) {
+    if (!files[type]) { const e = new Error('Invalid search category'); e.status = 400; throw e; }
+    if (q.length > 100) { const e = new Error('Search is too long'); e.status = 400; throw e; }
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) { const e = new Error('Invalid date'); e.status = 400; throw e; }
+    if (season && !/^\d{4}$/.test(season)) { const e = new Error('Invalid season'); e.status = 400; throw e; }
+    const rows = load(type);
+    if (!rows) return { ready: false, data: [], reason: `Export the Spark Gold ${type} catalog on the cluster and copy it to api/catalog/` };
+    const term = clean(q);
+    const take = Math.min(50, Math.max(1, Number(limit) || 30));
+    const fields = type === 'games' ? ['home_team_name', 'away_team_name', 'home_team_code', 'away_team_code', 'game_id']
+        : type === 'players' ? ['name', 'first_name', 'last_name', 'player_id', 'retro_player_id']
+            : ['team_name', 'team_code', 'lookup_team_id', 'franchise_id'];
+    const matched = [];
+    for (const row of rows) {
+        if (date && row.game_date !== date && type === 'games') continue;
+        if (season && String(row.season) !== season && type !== 'players') continue;
+        const hay = fields.map(f => clean(row[f])).filter(Boolean).join(' ');
+        if (term && !hay.includes(term)) continue;
+        matched.push(row);
+        if (matched.length >= take) break;
+    }
+    return { ready: true, data: matched, limited: matched.length >= take };
+}
+
+let recentSource = null;
+let recentRows = [];
+export function recentCatalogGames(limit = 8) {
+    const rows = load('games');
+    if (!rows) return { ready: false, data: [], source: 'spark_gold_catalog',
+        reason: 'The Spark Gold games catalog is missing. Copy games.ndjson to api/catalog/.' };
+    if (rows !== recentSource) {
+        recentSource = rows;
+        recentRows = rows
+            .filter(row => typeof row.game_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.game_date)
+                && row.home_runs != null && row.away_runs != null
+                && Number.isFinite(Number(row.home_runs)) && Number.isFinite(Number(row.away_runs))
+                && row.completed_result !== false)
+            .sort((a, b) => b.game_date.localeCompare(a.game_date)
+                || String(a.game_id || '').localeCompare(String(b.game_id || '')));
+    }
+    const cap = Math.min(24, Math.max(1, Math.floor(Number(limit) || 8)));
+    return { ready: true, source: 'spark_gold_catalog',
+        label: 'Historical completed MLB games — not live SportStats scores',
+        data: recentRows.slice(0, cap) };
+}

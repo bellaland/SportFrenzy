@@ -1,0 +1,533 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import './style.css';
+import { useCognitoAuth } from './auth.js';
+
+const API = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:4000';
+const NAV = [
+    ['/', 'Home'], ['/live', 'Live & Events'], ['/games', 'Game Explorer'],
+    ['/analytics', 'Teams & Players'], ['/predictions', 'Predictions']
+];
+const EMPTY = { games: [], replayGames: [], events: [], feed: [] };
+const fmt = value => value == null ? '—' : Number(value).toLocaleString();
+const showDate = date => {
+    if (!date) return 'Date unavailable';
+    const x = new Date(date);
+    return Number.isNaN(x.getTime()) ? String(date) : x.toLocaleString();
+};
+const nameOr = (name, code) => name || code || 'Unknown team';
+const lower = x => String(x ?? '').toLowerCase();
+const finishedScore = game => {
+    const d = game?.data || game || {};
+    return (d.completed === true || /^(finished|final|completed|complete|ft|ended|closed|post)$/i.test(String(d.statusText || d.status || '').trim()))
+        && Number.isFinite(Number(d.homeScore)) && Number.isFinite(Number(d.awayScore))
+        && d.homeScore != null && d.awayScore != null;
+};
+
+async function fetchJson(route, opts) {
+    const response = await fetch(`${API}${route}`, opts);
+    const content = await response.json();
+    if (!response.ok) throw new Error(content.error || `HTTP ${response.status}`);
+    return content;
+}
+
+function useRequest() {
+    const [result, setResult] = useState({ loading: false, data: null, error: '' });
+    async function load(route) {
+        setResult({ loading: true, data: null, error: '' });
+        try { const answer = await fetchJson(route); setResult({ loading: false, data: answer, error: '' }); return answer; }
+        catch (err) { setResult({ loading: false, data: null, error: err.message }); return null; }
+    }
+    return [result, load];
+}
+function useNavigation() {
+    const [route, setRoute] = useState(window.location.pathname);
+    useEffect(() => {
+        const handle = () => setRoute(window.location.pathname);
+        window.addEventListener('popstate', handle);
+        return () => window.removeEventListener('popstate', handle);
+    }, []);
+    function go(path) { window.history.pushState({}, '', path); setRoute(path); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    return [route, go];
+}
+function Stream({ onStatus }) {
+    useEffect(() => {
+        const stream = new EventSource(`${API}/api/stream`);
+        stream.onopen = () => onStatus('connected');
+        stream.onerror = () => onStatus('reconnecting');
+        return () => stream.close();
+    }, [onStatus]);
+    return null;
+}
+function useLiveStream() {
+    const [data, setData] = useState(EMPTY);
+    const [connection, setConnection] = useState('connecting');
+    useEffect(() => {
+        const source = new EventSource(`${API}/api/stream`);
+        source.onopen = () => setConnection('connected');
+        source.onerror = () => setConnection('reconnecting');
+        source.addEventListener('snapshot', event => {
+            const snap = JSON.parse(event.data);
+            setData({ ...EMPTY, ...snap, feed: [...(snap.feed || [])].reverse() });
+        });
+        source.addEventListener('update', event => {
+            const msg = JSON.parse(event.data);
+            setData(prev => {
+                const group = msg.kind === 'event' ? 'events' : msg.isReplay ? 'replayGames' : 'games';
+                const next = { ...prev, feed: [msg, ...prev.feed.filter(x => x.messageId !== msg.messageId)].slice(0, 100) };
+                if (msg.kind !== 'play') next[group] = [msg, ...prev[group].filter(x => x.entityId !== msg.entityId)].slice(0, 250);
+                return next;
+            });
+        });
+        return () => source.close();
+    }, []);
+    return { data, connection };
+}
+function Badge({ children, kind = 'blue' }) { return <span className={`badge badge-${kind}`}>{children}</span>; }
+function Heading({ kicker, title, desc }) {
+    return <div className="page-heading"><div className="kicker">{kicker}</div><h1>{title}</h1>{desc && <p>{desc}</p>}</div>;
+}
+function Notice({ children, tone = 'info' }) { return <div className={`notice notice-${tone}`} role="status">{children}</div>; }
+function Loader({ state, empty = 'No records to display.' }) {
+    if (state.loading) return <Notice>Loading…</Notice>;
+    if (state.error) return <Notice tone="error">{state.error}</Notice>;
+    return <Notice>{empty}</Notice>;
+}
+function RecordModal({ record, title = 'Game details', kind = 'record', status = '', plays = [], loading = false, error = '', onClose }) {
+    useEffect(() => {
+        if (!record) return undefined;
+        const close = event => { if (event.key === 'Escape') onClose(); };
+        document.addEventListener('keydown', close);
+        return () => document.removeEventListener('keydown', close);
+    }, [record, onClose]);
+    if (!record) return null;
+    const d = record.data && typeof record.data === 'object' ? record.data : record;
+    const game = ['game','provider','replay'].includes(kind);
+    const away = d.awayTeam || d.away_team_name || d.away_team_code || 'Away';
+    const home = d.homeTeam || d.home_team_name || d.home_team_code || 'Home';
+    const fields = kind === 'event' ? [
+        ['Event', d.name], ['Date', d.startAt || d.localDate], ['Stadium', d.venue],
+        ['City', d.city], ['Status', d.status]
+    ] : kind === 'player' ? [
+        ['Player', d.name || [d.first_name, d.last_name].filter(Boolean).join(' ')],
+        ['Debut', d.debut], ['Final MLB game', d.final_game], ['Birth date', d.birth_date],
+        ['Season', d.season], ['Team', d.team_name], ['Home runs', d.home_runs],
+        ['Hits', d.hits], ['Strikeouts', d.pitching_strikeouts]
+    ] : kind === 'team' ? [
+        ['Team', d.team_name], ['Season', d.season], ['Wins', d.wins],
+        ['Losses', d.losses], ['Games', d.games], ['Attendance', d.attendance]
+    ] : [
+        ['Date', d.game_date || d.startAt], ['Season', d.season],
+        ['Result', d.completed_result || d.completed ? 'Final' : d.status || 'Scheduled'],
+        ['Attendance', d.attendance], ['Stadium', d.venue || d.venue_name || d.venue_code],
+        ['Innings', d.innings], ['Day / night', d.day_night]
+    ];
+    const details = fields.filter(([, value]) => value !== undefined && value !== null && value !== '');
+    return <div className="record-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+        <section className="record-dialog" role="dialog" aria-modal="true" aria-label={title}>
+            <div className="record-dialog-header"><div><span className="kicker">{kind === 'player' ? 'PLAYER PROFILE' : kind === 'team' ? 'TEAM PROFILE' : kind === 'event' ? 'EVENT DETAILS' : 'GAME DETAILS'}</span>
+                <h2>{title}</h2></div>
+                <button type="button" className="secondary-button" onClick={onClose} aria-label="Close details">Close ×</button></div>
+            {status && <p className="muted">{status}</p>}
+            {game && <div className="record-scoreboard"><div><small>AWAY</small><strong>{away}</strong></div>
+                <div className="record-score"><b>{d.awayScore ?? d.away_runs ?? '—'}</b><span>–</span><b>{d.homeScore ?? d.home_runs ?? '—'}</b></div>
+                <div><small>HOME</small><strong>{home}</strong></div></div>}
+            {loading && <Notice>Loading more game details…</Notice>}
+            {error && <Notice tone="warn">Additional details are temporarily unavailable. You can still see the game summary.</Notice>}
+            {details.length > 0 && <><h3>At a glance</h3><dl className="record-fields">{details.map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{typeof value === 'number' ? fmt(value) : String(value)}</dd></div>)}</dl></>}
+            {kind === 'event' && typeof d.url === 'string' && /^https:\/\//.test(d.url) && <p><a href={d.url} target="_blank" rel="noopener noreferrer">See event information and tickets</a></p>}
+            {plays.length > 0 && <><h3>Play-by-play</h3><div className="play-list">{plays.map((play,i) =>
+                <div className="play-row" key={`${play.play_ordinal || i}-${i}`}><strong>#{play.play_ordinal ?? i+1}</strong>
+                    <span>Inning {play.inning ?? '—'} {play.half_inning || ''}</span><span>{play.source_event || play.description || 'Play event'}</span></div>)}</div></>}
+        </section></div>;
+}
+function DataStatus({ connected, label }) {
+    return <span className={`connection ${connected ? 'good' : 'bad'}`}><span className="indicator"/>{label}</span>;
+}
+function GameCard({ game, type = 'historical', onClick }) {
+    const d = game?.data || game || {};
+    const provider = type === 'provider';
+    const replay = type === 'replay';
+    const away = provider || replay ? d.awayTeam : nameOr(d.away_team_name, d.away_team_code);
+    const home = provider || replay ? d.homeTeam : nameOr(d.home_team_name, d.home_team_code);
+    const awayScore = provider || replay ? d.awayScore : d.away_runs;
+    const homeScore = provider || replay ? d.homeScore : d.home_runs;
+    return <article className="game-card">
+        <div className="card-top"><span className="eyebrow">{d.game_date || d.startAt || d.season || 'MLB game'}</span>
+            <Badge kind={replay ? 'gold' : provider ? 'red' : 'blue'}>{replay ? 'REPLAY' : provider ? (finishedScore(game) ? 'FINAL' : 'LATEST SCORE') : 'FINAL'}</Badge></div>
+        <div className="game-teams"><div className="team"><small>AWAY</small><strong>{away}</strong></div>
+            <div className="score-line"><strong>{awayScore ?? '—'}</strong><span>:</span><strong>{homeScore ?? '—'}</strong></div>
+            <div className="team right"><small>HOME</small><strong>{home}</strong></div></div>
+        <div className="card-bottom"><span>{d.status || (d.completed_result ? 'Final' : '')}</span>
+            {onClick ? <button className="text-button" type="button" onClick={() => onClick(d)}>View details</button> : null}</div>
+    </article>;
+}
+function EventCard({ item, onClick }) {
+    const d = item.data || {};
+    return <article className="event-card">
+        <div className="card-top"><span className="eyebrow">UPCOMING MLB EVENT</span><Badge>Ticketmaster</Badge></div>
+        <h3>{d.name || 'Unnamed event'}</h3><p>{d.venue || 'Venue TBA'}{d.city ? ` · ${d.city}` : ''}</p>
+        <div className="card-bottom"><span>{d.startAt ? showDate(d.startAt) : d.localDate || 'Date TBA'}</span>
+            <span className="card-actions">{onClick && <button type="button" className="text-button" onClick={() => onClick(d)}>View details</button>}{d.url ? <a href={d.url} target="_blank" rel="noopener noreferrer">Ticketmaster</a> : null}</span></div>
+    </article>;
+}
+function Metric({ value, label, sub }) { return <div className="metric"><span className="metric-value">{value}</span><span className="metric-label">{label}</span>{sub && <small>{sub}</small>}</div>; }
+function Panel({ title, action, children }) {
+    return <section className="panel"><div className="panel-heading"><h2>{title}</h2>{action}</div>{children}</section>;
+}
+function Home({ live, go, connection }) {
+    const [overview, getOverview] = useRequest();
+    const [recent, getRecent] = useRequest();
+    const [selected, setSelected] = useState(null);
+    useEffect(() => { void getOverview('/api/overview'); void getRecent('/api/history/recent?limit=4'); }, []);
+    const data = overview.data?.data;
+    const series = (data?.seasons || []).filter(x => Number(x.season) >= 2000).slice(-15);
+    const max = Math.max(1, ...series.map(x => Number(x.games || 0)));
+    const completed = live.games.filter(finishedScore).length;
+    return <>
+        <div className="hero"><div className="kicker">BASEBALL, EVERY DAY</div>
+            <h1>The game, from <span>every angle.</span></h1>
+            <p>Explore MLB history, follow upcoming games, and discover new matchup predictions.</p>
+            <div className="hero-actions"><button onClick={() => go('/games')}>Explore games</button><button className="outline" onClick={() => go('/live')}>View live & events</button></div>
+            <div className="hero-stripes" aria-hidden="true"><i/><i/><i/></div>
+        </div>
+        <div className="metric-grid">
+            <Metric value={data ? fmt(data.totalGames) : '—'} label="Games in history" sub={data ? `${data.firstSeason}–${data.lastSeason}` : 'MLB history'} />
+            <Metric value={data ? fmt(data.totalPlayers) : '—'} label="MLB players" sub="Historical player profiles" />
+            <Metric value={fmt(live.events.length)} label="Upcoming events" sub="Ticketmaster" />
+            <Metric value={fmt(completed)} label="Recently completed games" sub="Latest reported MLB results" />
+        </div>
+        <div className="two-col">
+            <Panel title="Historical game volume" action={<Badge>MLB seasons</Badge>}>
+                {series.length ? <div className="bars" role="img" aria-label="Annual historical game counts">
+                    {series.map(row => <div className="bar-col" key={row.season} title={`${row.season}: ${row.games} games`}><div className="bar" style={{ height: `${100 * Number(row.games) / max}%` }}/><small>{String(row.season).slice(2)}</small></div>)}
+                </div> : <Notice>Season statistics are temporarily unavailable. Recent game results are still available below.</Notice>}
+            </Panel>
+            <Panel title="Explore the season">
+                <p>Search baseball seasons, compare matchups, and discover player statistics.</p>
+                <div className="hero-actions"><button onClick={() => go('/games')}>Browse games</button>
+                    <button onClick={() => go('/analytics')} className="secondary-button">Teams & players</button></div>
+            </Panel>
+        </div>
+        <Panel title="Recent completed MLB results" action={<button className="text-button" onClick={() => go('/live')}>All recent results</button>}>
+            {recent.data?.data?.length ? <><div className="cards">{recent.data.data.slice(0,4).map(x => <GameCard key={x.game_id} game={x} type="catalog" onClick={d => setSelected({record:d,kind:'game',title:`${nameOr(d.away_team_name,d.away_team_code)} vs ${nameOr(d.home_team_name,d.home_team_code)}`,status:'Completed MLB game'})} />)}</div>
+                    <p className="muted">Completed games from recent recorded seasons.</p></>
+                : <Notice>'Recent game results are temporarily unavailable.'</Notice>}
+        </Panel>
+        <Panel title="Upcoming MLB events" action={<button className="text-button" onClick={() => go('/live')}>See events</button>}>
+            {live.events.length ? <div className="cards">{live.events.slice(0, 3).map(x => <EventCard key={x.entityId} item={x} onClick={d => setSelected({record:d,kind:'event',title:d.name || 'Upcoming event'})}/>)}</div> : <Notice>Upcoming MLB events will appear here when available.</Notice>}
+        </Panel>
+        {selected && <RecordModal record={selected.record} kind={selected.kind} title={selected.title} status={selected.status || ''} onClose={() => setSelected(null)}/>}
+    </>;
+}
+function ProviderStatus({ providers }) {
+    const labels = [['ticketmaster', 'Ticketmaster events'], ['sportstats', 'SportStats scores']];
+    return <div className="provider-cards">{labels.map(([key, name]) => {
+        const x = providers?.[key] || {};
+        return <div className="provider-card" key={key}><div className="card-top"><b>{name}</b>
+            <Badge kind={x.error ? 'red' : x.lastSuccess ? 'green' : 'gray'}>{x.error ? 'Error' : x.lastSuccess ? 'Fetched' : 'Pending'}</Badge></div>
+            <p>{x.error ? x.error : x.lastSuccess ? `${x.count ?? 0} records • ${showDate(x.lastSuccess)}` : x.configured ? 'Awaiting first poll' : 'API key not configured'}</p>
+            {x.queryDate && <small>Requested: {x.queryDate}</small>}
+        </div>;
+    })}</div>;
+}
+function Feedback({ items, historyGames = [], auth, onLogin }) {
+    const [entity, setEntity] = useState('');
+    const [rating, setRating] = useState(5);
+    const [comment, setComment] = useState('');
+    const [message, setMessage] = useState('');
+    const options = [...items.games.map(x => ({id:x.entityId, label:`${x.data?.awayTeam || 'Away'} vs ${x.data?.homeTeam || 'Home'}`})),
+        ...historyGames.filter(g => g.game_id).map(g => ({id:g.game_id, label:`${nameOr(g.away_team_name,g.away_team_code)} vs ${nameOr(g.home_team_name,g.home_team_code)} · ${g.game_date}`})),
+        ...items.replayGames.map(x => ({id:x.entityId, label:`${x.data?.awayTeam || 'Away'} vs ${x.data?.homeTeam || 'Home'} (replay)`}))];
+    async function submit(e) {
+        e.preventDefault();
+        if (!entity) return;
+        try {
+            if (!auth.signedIn || !auth.token) { onLogin(); return; }
+            const result = await fetchJson('/api/feedback', { method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth.token}` },
+                body: JSON.stringify({ entityId: entity, rating: Number(rating), comment }) });
+            setMessage(`Thanks for your feedback! This game has ${result.responses} review(s) with an average rating of ${result.averageRating}/5.`);
+            setComment('');
+        } catch (err) { setMessage(err.message); }
+    }
+    return <Panel title="Your game review" action={<Badge kind="gold">Fan ratings</Badge>}>
+        <p className="muted">Sign in to rate a game and share your experience.</p>
+        {!auth.signedIn && <Notice>You're browsing as a guest. <button type="button" onClick={onLogin}>Sign in to rate games</button></Notice>}
+        <form className="form-grid" onSubmit={submit}>
+            <label className="wide">Game<select required value={entity} onChange={e => setEntity(e.target.value)}><option value="">Choose an observed game</option>
+                {options.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select></label>
+            <label>Rating<select value={rating} onChange={e => setRating(Number(e.target.value))}>{[5,4,3,2,1].map(i => <option value={i} key={i}>{i} / 5</option>)}</select></label>
+            <label className="wide">Comment (optional)<textarea value={comment} maxLength={280} onChange={e => setComment(e.target.value)} placeholder="How was the game experience?" /></label>
+            <div className="wide"><button type="submit" disabled={!entity || !auth.signedIn}>Submit feedback</button></div>
+        </form>
+        {message && <Notice>{message}</Notice>}
+    </Panel>;
+}
+function Live({ live, auth, go }) {
+    const [provider, loadProvider] = useRequest();
+    const [recent, loadRecent] = useRequest();
+    const [selected, setSelected] = useState(null);
+    useEffect(() => { void loadProvider('/api/providers/status'); const t = setInterval(() => void loadProvider('/api/providers/status'), 30000); return () => clearInterval(t); }, []);
+    useEffect(() => { void loadRecent('/api/history/recent?limit=8'); }, []);
+    return <>
+        <Heading kicker="MLB MATCHUPS" title="Live Games & Events" desc="Scores, finished games, and upcoming baseball events." />
+        
+        <p className="muted">Follow the latest scores, explore completed games, and discover upcoming matchups. Game replays are labeled separately.</p>
+        <Panel title="Latest game scores" action={<Badge kind="red">MLB scores</Badge>}>
+            {live.games.length ? <div className="cards">{live.games.slice(0,12).map(x => <GameCard key={x.entityId} game={x} type="provider" onClick={d => setSelected({record:d,kind:'provider',title:`${d.awayTeam || 'Away'} vs ${d.homeTeam || 'Home'}`})}/>)}</div>
+                : <Notice>No MLB games reported for today. Check recent results below.</Notice>}
+        </Panel>
+        <Panel title="Recent completed MLB games" action={<Badge>Final scores</Badge>}>
+            {recent.loading ? <Notice>Loading completed games…</Notice>
+                : recent.error ? <Notice tone="warn">Recent results are temporarily unavailable.</Notice>
+                    : recent.data?.ready === false ? <Notice>Recent results are temporarily unavailable.</Notice>
+                        : recent.data?.data?.length ? <div className="cards">{recent.data.data.map((game, i) => <GameCard key={`${game.game_id}-${i}`} game={game} type="catalog" onClick={d => setSelected({record:d,kind:'game',title:`${nameOr(d.away_team_name,d.away_team_code)} vs ${nameOr(d.home_team_name,d.home_team_code)}`,status:'Completed MLB game'})}/>)}</div>
+                            : <Notice>No completed historical games available.</Notice>}
+            <p className="muted">Final scores from previously completed MLB games.</p>
+        </Panel>
+        <Panel title="Upcoming events" action={<Badge>Ticketmaster</Badge>}>
+            {live.events.length ? <div className="cards">{live.events.slice(0,15).map(x => <EventCard key={x.entityId} item={x} onClick={d => setSelected({record:d,kind:'event',title:d.name || 'Upcoming event'})}/>)}</div> : <Notice>No upcoming events loaded yet.</Notice>}
+        </Panel>
+        <Panel title="Game replay" action={<Badge kind="gold">REPLAY</Badge>}>
+            {live.replayGames.length ? <div className="cards">{live.replayGames.map(x => <GameCard key={x.entityId} game={x} type="replay" onClick={d => setSelected({record:d,kind:'replay',title:`${d.awayTeam || 'Away'} vs ${d.homeTeam || 'Home'}`,status:'Recorded game replay'})}/>)}</div> : <Notice>No replay is currently playing.</Notice>}
+        </Panel>
+        <Feedback items={live} historyGames={recent.data?.data || []} auth={auth} onLogin={() => go('/login')}/>
+        {selected && <RecordModal record={selected.record} kind={selected.kind} title={selected.title} status={selected.status || ''} onClose={() => setSelected(null)}/>}
+        <Panel title="Game updates"><div className="activity-list">{live.feed.slice(0,16).map(x => <div className="activity-row" key={x.messageId}>
+            <Badge kind={x.isReplay ? 'gold' : x.kind === 'event' ? 'blue' : 'red'}>{x.kind}{x.isReplay ? ' · replay' : ''}</Badge>
+            <span>{x.data?.name || x.data?.homeTeam || x.data?.description || x.entityId}</span>
+            <small>{showDate(x.observedAt)}</small></div>)}{live.feed.length === 0 && <Notice>No streaming observations yet.</Notice>}</div></Panel>
+    </>;
+}
+function Explorer({ initialType = 'games', title = 'Game Explorer', compact = false }) {
+    const [type, setType] = useState(initialType);
+    const [query, setQuery] = useState('');
+    const [date, setDate] = useState('2025-07-04');
+    const [useDate, setUseDate] = useState(initialType === 'games');
+    const [season, setSeason] = useState('2025');
+    const [results, loadResults] = useRequest();
+    const [detail, loadDetail] = useRequest();
+    const [plays, loadPlays] = useRequest();
+    const [selected, setSelected] = useState(null);
+    async function submit(e) {
+        e?.preventDefault();
+        const params = new URLSearchParams({ type, limit: '24' });
+        if (query.trim()) params.set('q', query.trim());
+        if (useDate && type === 'games') params.set('date', date);
+        if (type === 'teams') params.set('season', season);
+        setSelected(null);
+        await loadResults(`/api/history/search?${params}`);
+    }
+    async function open(row) {
+        setSelected({ row, kind: type === 'games' ? 'game' : type === 'players' ? 'player' : 'team',
+            title: type === 'games' ? `${nameOr(row.away_team_name,row.away_team_code)} vs ${nameOr(row.home_team_name,row.home_team_code)}`
+                : type === 'players' ? row.name || row.player_id : `${row.team_name || row.lookup_team_id} · ${row.season}`,
+            offline: results.data?.source === 'spark_gold_catalog_fallback' });
+        if (results.data?.source === 'spark_gold_catalog_fallback') return;
+        const path = type === 'games' ? `/api/history/games/${encodeURIComponent(row.game_id)}`
+            : type === 'players' ? `/api/history/players/${encodeURIComponent(row.player_id)}`
+                : `/api/history/team-season/${row.team_id_system}/${encodeURIComponent(row.lookup_team_id)}/${row.season}`;
+        await loadDetail(path);
+        if (type === 'games') await loadPlays(`/api/history/games/${encodeURIComponent(row.game_id)}/plays?limit=25`);
+    }
+    const rows = results.data?.data || [];
+    const ready = results.data?.ready !== false;
+    return <>
+        {!compact && <Heading kicker="MLB HISTORY" title={title} desc="Find a game, team, or player by name, season, or matchup."/>}
+        <Panel title="Search games and players" action={<Badge>MLB records</Badge>}>
+            {results.data?.source === 'spark_gold_catalog_fallback' && <Notice>Showing available game summaries. Detailed play-by-play is temporarily unavailable.</Notice>}
+            <form className="form-grid" onSubmit={submit}>
+                <label>Search category<select value={type} onChange={e => { setType(e.target.value); setQuery(''); }}>
+                    <option value="games">Games / matchups</option><option value="players">Players</option><option value="teams">Teams</option></select></label>
+                <label className="wide">Name or keyword<input value={query} onChange={e => setQuery(e.target.value)}
+                                                              placeholder={type === 'games' ? 'Chicago White Sox, Yankees, or game ID' : type === 'players' ? 'Player name (e.g. first or last)' : 'Team name or code'}/></label>
+                {type === 'games' && <label className="check-label"><input type="checkbox" checked={useDate} onChange={e => setUseDate(e.target.checked)}/> Filter by game date</label>}
+                {type === 'games' && useDate && <label>Game date<input type="date" value={date} onChange={e => setDate(e.target.value)}/></label>}
+                {type === 'teams' && <label>Season<input value={season} maxLength={4} inputMode="numeric" onChange={e => setSeason(e.target.value)}/></label>}
+                <div className="wide"><button type="submit">Search {type}</button></div>
+            </form>
+            {results.loading ? <Notice>Searching MLB records…</Notice> : results.error ? <Notice tone="error">Search is temporarily unavailable. Please try again shortly.</Notice> :
+                !ready ? <Notice tone="warn">Game records are temporarily unavailable. Please try again later.</Notice> :
+                    rows.length ? <div className="search-results">
+                        {rows.map((row, i) => <div className="result-item" key={`${row.game_id || row.player_id || row.lookup_team_id}-${row.season || i}`}>
+                            <div><strong>{type === 'games' ? `${nameOr(row.away_team_name, row.away_team_code)} vs ${nameOr(row.home_team_name,row.home_team_code)}` :
+                                type === 'players' ? row.name || [row.first_name,row.last_name].filter(Boolean).join(' ') : row.team_name || row.lookup_team_id}</strong>
+                                <small>{type === 'games' ? `${row.game_date} · ${row.away_runs ?? '–'}–${row.home_runs ?? '–'}` : type === 'players' ? 'Player profile' : `${row.season} season`}</small></div>
+                            <button type="button" className="text-button" onClick={() => void open(row)}>{type === 'games' ? 'Game details' : type === 'players' ? 'Player profile' : 'Team details'}</button></div>)}</div> : results.data ? <Notice>No matching records. Try a different name, season or date.</Notice> :
+                        <Notice>Choose a game date or enter a team or player name to start exploring.</Notice>}
+        </Panel>
+        {selected && <RecordModal record={selected.offline ? selected.row : (detail.data?.data || selected.row)} kind={selected.kind}
+                                  title={selected.title} loading={!selected.offline && detail.loading} error={detail.error}
+                                  status={selected.offline ? 'Full play-by-play is temporarily unavailable.' : ''}
+                                  plays={!selected.offline && selected.kind === 'game' ? (plays.data?.data || []) : []} onClose={() => setSelected(null)}/>}
+    </>;
+}
+function Analytics() {
+    const [season, setSeason] = useState('2025');
+    const [metric, setMetric] = useState('home_runs');
+    const [leaderboard, load] = useRequest();
+    const [selected, setSelected] = useState(null);
+    const [playerDetail, loadPlayer] = useRequest();
+    const openPlayer = row => { setSelected(row); void loadPlayer(`/api/history/players/${encodeURIComponent(row.player_id)}`); };
+    return <>
+        <Heading kicker="MLB STATISTICS" title="Teams & Players" desc="Compare baseball seasons, look up players, and explore team records." />
+        <Panel title="Player leaderboard" action={<Badge>Season stats</Badge>}>
+            <form className="form-grid" onSubmit={e => { e.preventDefault(); void load(`/api/history/leaderboard?season=${season}&metric=${metric}&limit=20`); }}>
+                <label>Season<input value={season} onChange={e => setSeason(e.target.value)} maxLength={4} inputMode="numeric"/></label>
+                <label>Metric<select value={metric} onChange={e => setMetric(e.target.value)}><option value="home_runs">Home runs</option><option value="hits">Hits</option><option value="pitching_strikeouts">Pitching strikeouts</option></select></label>
+                <div className="align-bottom"><button type="submit">Load leaderboard</button></div>
+            </form>
+            {leaderboard.data?.data?.length ? <div className="table-wrap"><table><thead><tr><th>Rank</th><th>Player</th><th>Season</th><th>Metric</th><th>Value</th><th>Record</th></tr></thead><tbody>{leaderboard.data.data.map((x,i) =>
+                <tr key={`${x.player_id}-${i}`}><td>{x.rank ?? i+1}</td><td>{x.player_name || 'Player'}</td><td>{x.season}</td><td>{x.metric}</td><td>{x.value}</td>
+                    <td><button className="text-button" onClick={() => openPlayer(x)}>Player profile</button></td></tr>)}</tbody></table></div> : <Loader state={leaderboard} empty="Choose a season and statistic to see the leaders."/>}
+        </Panel>
+        {selected && <RecordModal record={playerDetail.data?.data || selected} kind="player" title={selected.player_name || 'Player profile'}
+                                  loading={playerDetail.loading} error={playerDetail.error} status="Player profile"
+                                  onClose={() => setSelected(null)}/>}
+        <Explorer initialType="teams" compact/>
+        
+    </>;
+}
+function Predictions({ live }) {
+    const [forecasts, loadForecasts] = useRequest();
+    const [selectedEvent, setSelectedEvent] = useState('');
+    useEffect(() => { void loadForecasts('/api/predictions'); }, []);
+    const predictions = forecasts.data?.data || [];
+    const events = live.events.map(x => x.data).filter(x => x?.eventId);
+    const predictionById = new Map(predictions.map(p => [String(p.eventId), p]));
+    const chosen = predictionById.get(selectedEvent);
+    const display = selectedEvent ? (chosen ? [chosen] : []) : predictions;
+    return <>
+        <Heading kicker="UPCOMING MATCHUPS" title="Game Predictions" desc="Explore estimated attendance and each team's chance to win an upcoming MLB matchup."/>
+        <Panel title="Choose an upcoming game">
+            {events.length ? <label className="forecast-picker"><span>Matchup</span>
+                <select value={selectedEvent} onChange={e => setSelectedEvent(e.target.value)}>
+                    <option value="">All available predictions</option>
+                    {events.map(e => <option key={e.eventId} value={String(e.eventId)}>{e.name} · {e.localDate || 'Date to be confirmed'}</option>)}
+                </select></label> : <Notice>Upcoming MLB matchups will appear here when the schedule is available.</Notice>}
+        </Panel>
+        {forecasts.loading && <Notice>Loading game predictions…</Notice>}
+        {forecasts.error && <Notice tone="warn">Game predictions are temporarily unavailable.</Notice>}
+        {display.length ? <div className="forecast-grid">{display.map(x => {
+            const homeChance = Number(x.homeWinProbability);
+            const awayChance = Number(x.awayWinProbability);
+            const hasWin = x.homeWinProbability != null && x.awayWinProbability != null && Number.isFinite(homeChance) && Number.isFinite(awayChance) &&
+                homeChance >= 0 && homeChance <= 1 && awayChance >= 0 && awayChance <= 1;
+            return <article className="forecast-card forecast-matchup" key={x.eventId}>
+                <small>{x.gameDate} · {x.venue || 'MLB stadium'}</small>
+                <h2>{x.awayTeam || x.awayTeamCode} vs {x.homeTeam || x.homeTeamCode}</h2>
+                <div className="forecast-result"><span>Predicted attendance</span>
+                    <strong>{fmt(x.predictedAttendance)} <small>fans</small></strong></div>
+                <h3>Estimated chance of winning</h3>
+                {hasWin ? <div className="win-chances">
+                    <div><span>{x.awayTeam || x.awayTeamCode}</span><b>{Math.round(awayChance * 100)}%</b></div>
+                    <div className="win-bar"><span style={{width:`${Math.round(awayChance*100)}%`}}/></div>
+                    <div><span>{x.homeTeam || x.homeTeamCode}</span><b>{Math.round(homeChance * 100)}%</b></div>
+                </div> : <p className="muted">Win chances are not available for this matchup yet.</p>}
+                {hasWin && <small className="muted">Win chances are estimates from past team results, not guaranteed outcomes.</small>}
+            </article>;
+        })}</div> : !forecasts.loading && !forecasts.error ? <Notice>
+            {selectedEvent ? 'A prediction for this game is not available yet.' : 'No upcoming-game predictions have been published yet. Check back when the next matchups are ready.'}
+        </Notice> : null}
+    </>;
+}
+function Pipeline() {
+    const [state, load] = useRequest();
+    useEffect(() => { void load('/api/pipeline/status'); const t = setInterval(() => void load('/api/pipeline/status'), 20000); return () => clearInterval(t); }, []);
+    const d = state.data;
+    return <>
+        <Heading kicker="LAMBDA ARCHITECTURE" title="Data Pipeline" desc="Operational metadata and application-observed activity. This page doesn't pretend local counters are YARN process counts." />
+        {state.loading && !d && <Notice>Checking component status…</Notice>}{state.error && <Notice tone="error">{state.error}</Notice>}
+        {d && <><div className="metric-grid">
+            <Metric value={fmt(d.localStream?.providerGames)} label="Provider games in memory"/>
+            <Metric value={fmt(d.localStream?.upcomingEvents)} label="Event records"/>
+            <Metric value={fmt(d.localStream?.connectedSseClients)} label="SSE clients connected"/>
+            <Metric value={fmt(d.localStream?.retainedFeedMessages)} label="Recent feed messages"/>
+        </div>
+            <div className="two-col"><Panel title="Historical serving snapshot">
+                <DataStatus connected={d.historical?.connected} label={d.historical?.connected ? 'Connected' : 'Not connected'}/>
+                <dl className="status-list"><dt>Snapshot</dt><dd>{d.historical?.snapshot || '—'}</dd><dt>Batch run</dt><dd>{d.historical?.batchRun || '—'}</dd>
+                    <dt>Extended run</dt><dd>{d.historical?.extendedRun || '—'}</dd><dt>Activated</dt><dd>{d.historical?.updatedAt || '—'}</dd></dl>
+                {d.historical?.error && <Notice tone="error">{d.historical.error}</Notice>}</Panel>
+                <Panel title="Speed and provider status"><div className="health-rows">
+                    <div><strong>Kafka</strong><span>{d.kafka?.configured ? 'Configured (not a broker health check)' : 'Local transport'}</span></div>
+                    <div><strong>Ticketmaster</strong><span>{d.provider?.ticketmaster?.error || d.provider?.ticketmaster?.lastSuccess || 'Awaiting fetch'}</span></div>
+                    <div><strong>SportStats</strong><span>{d.provider?.sportstats?.error || d.provider?.sportstats?.lastSuccess || 'Awaiting fetch'}</span></div>
+                    <div><strong>YARN/Spark running jobs</strong><span>Not instrumented yet</span></div></div></Panel></div>
+            <Panel title="Gold search catalogs"><div className="status-pills">{Object.entries(d.searchCatalogs || {}).map(([name, ready]) => <Badge key={name} kind={ready ? 'green' : 'gray'}>{name}: {ready ? 'indexed' : 'not exported'}</Badge>)}</div>
+                <p className="muted">The Gold exporter creates read-only name-search indexes; it does not change existing HBase serving tables.</p></Panel>
+            <Panel title="Fan feedback"><p>{d.feedback?.enabled ? 'Authenticated local-prototype feedback enabled' : 'Feedback writes disabled'} · {fmt(d.feedback?.responses)} distinct ratings</p>
+                <p className="muted">Cognito access tokens are verified for writes. Production still needs durable per-user storage, moderation and rate limiting.</p></Panel></>}
+    </>;
+}
+
+function Account({ auth, go }) {
+    const [user, setUser] = useState({loading:false,data:null,error:''});
+    useEffect(() => {
+        if (!auth.token) return;
+        let active = true;
+        setUser({loading:true,data:null,error:''});
+        fetchJson('/api/auth/me', {headers:{Authorization:`Bearer ${auth.token}`}})
+            .then(data => { if (active) setUser({loading:false,data:data.user,error:''}); })
+            .catch(e => { if (active) setUser({loading:false,data:null,error:e.message}); });
+        return () => { active = false; };
+    }, [auth.token]);
+    return <>
+        <Heading kicker="FAN ACCOUNT" title="My account" desc="Your account lets you share game ratings and reviews." />
+        {auth.signedIn ? <Panel title="Signed-in fan" action={<Badge kind="green">Authenticated</Badge>}>
+            {user.loading ? <Notice>Loading your profile…</Notice> :
+                user.error ? <Notice tone="error">{user.error}</Notice> :
+                    <p>Signed in as <strong>{user.data?.username || 'Fan'}</strong>. You can now review games.</p>}
+            <div className="hero-actions"><button onClick={() => go('/live')}>Rate a game</button><button className="secondary-button" onClick={auth.logout}>Sign out</button></div>
+        </Panel> : <Login auth={auth} go={go}/>}
+    </>;
+}
+function Login({ auth, go }) {
+    const [error, setError] = useState('');
+    return <section className="login-scene" aria-label="SportsFrenzy MLB fan sign in">
+        <div className="login-card">
+            <div className="kicker">SPORTSFRENZY MLB • FAN ACCESS</div>
+            <h1>Join the game.</h1>
+            <p>Explore MLB games without an account. Sign in to rate matchups and share your game experience.</p>
+            {auth.signedIn ? <><Notice>You're already signed in.</Notice><button onClick={() => go('/account')}>My account</button></>
+                : auth.configured ? <button onClick={() => void auth.login().catch(e => setError(e.message))}>Continue to secure sign-in</button>
+                    : <Notice tone="warn">Sign-in is not available yet. You can continue exploring MLB games without an account.</Notice>}
+            {(error || auth.error) && <Notice tone="error">{error || auth.error}</Notice>}
+            <p className="login-note">Secure account sign-in. Your password is never stored by SportsFrenzy.</p>
+            <button className="text-button" type="button" onClick={() => go('/')}>Continue browsing as guest</button>
+        </div>
+    </section>;
+}
+
+function App() {
+    const [route, go] = useNavigation();
+    const auth = useCognitoAuth();
+    const { data: live, connection } = useLiveStream();
+    return <div className="site">
+        <header className="site-header"><div className="nav-inner">
+            <a className="brand" href="/" onClick={e => {e.preventDefault(); go('/');}} aria-label="SportsFrenzy MLB home">
+                <span className="brand-mark" aria-hidden="true">SF</span><span><b>SPORTSFRENZY</b><small>MLB EDITION</small></span></a>
+            <nav aria-label="Main navigation" className="nav-links">{NAV.map(([path,label]) => <a key={path} href={path} aria-current={route === path ? 'page' : undefined}
+                                                                                                  onClick={e => {e.preventDefault();go(path);}}>{label}</a>)}</nav>
+            <div className="header-account">{auth.signedIn ? <a href="/account" onClick={e => {e.preventDefault(); go('/account');}}>My account</a> : <a href="/login" onClick={e => {e.preventDefault(); go('/login');}}>Sign in</a>}</div>
+            <div className="header-stream"><span className={`indicator ${connection === 'connected' ? 'on' : ''}`}/>{connection === 'connected' ? 'UPDATES ON' : 'RECONNECTING'}</div>
+        </div></header>
+        <main className="content" id="main-content">
+            {route === '/' && <Home live={live} go={go} connection={connection}/>}
+            {route === '/live' && <Live live={live} auth={auth} go={go}/>}
+            {route === '/games' && <Explorer/>}
+            {route === '/analytics' && <Analytics/>}
+            {route === '/predictions' && <Predictions live={live}/>}
+            {route === '/pipeline' && <Pipeline/>}
+            {route === '/login' && <Login auth={auth} go={go}/>}
+            {route === '/account' && <Account auth={auth} go={go}/>}
+            {route === '/auth/callback' && <Notice>{auth.working ? 'Completing secure sign-in…' : 'Finalizing login…'}</Notice>}
+            {!NAV.some(([path]) => path === route) && !['/login','/account','/auth/callback'].includes(route) && <><Heading kicker="404" title="Page not found"/><button onClick={() => go('/')}>Return home</button></>}
+        </main>
+        <footer className="site-footer"><div><b>SportsFrenzy MLB</b> · MLB game results, team statistics and predictions</div>
+            <div>Independent educational project. Not affiliated with Major League Baseball. Predictions are estimates, not guaranteed outcomes.</div></footer>
+    </div>;
+}
+createRoot(document.getElementById('root')).render(<App/>);

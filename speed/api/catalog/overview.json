@@ -1,0 +1,658 @@
+{
+  "source": "spark_gold",
+  "batchRun": "history_all_001",
+  "extendedRun": "extended_all_001",
+  "totalGames": 226221,
+  "totalPlayers": 24270,
+  "teamSeasonRows": 6657,
+  "seasonCount": 129,
+  "firstSeason": 1897,
+  "lastSeason": 2025,
+  "seasons": [
+    {
+      "season": 1897,
+      "games": 811,
+      "averageAttendance": 3618.2428748451052
+    },
+    {
+      "season": 1898,
+      "games": 920,
+      "averageAttendance": 2889.0815217391305
+    },
+    {
+      "season": 1899,
+      "games": 921,
+      "averageAttendance": 3286.296377607025
+    },
+    {
+      "season": 1900,
+      "games": 573,
+      "averageAttendance": 3418.171328671329
+    },
+    {
+      "season": 1901,
+      "games": 1109,
+      "averageAttendance": 3223.724388032638
+    },
+    {
+      "season": 1902,
+      "games": 1115,
+      "averageAttendance": 3710.1229656419528
+    },
+    {
+      "season": 1903,
+      "games": 1129,
+      "averageAttendance": 4289.832595217006
+    },
+    {
+      "season": 1904,
+      "games": 1251,
+      "averageAttendance": 5021.764188649081
+    },
+    {
+      "season": 1905,
+      "games": 1242,
+      "averageAttendance": 4920.7832393231265
+    },
+    {
+      "season": 1906,
+      "games": 1233,
+      "averageAttendance": 4857.009001636661
+    },
+    {
+      "season": 1907,
+      "games": 1238,
+      "averageAttendance": 5115.108239095315
+    },
+    {
+      "season": 1908,
+      "games": 1249,
+      "averageAttendance": 5731.6645316253
+    },
+    {
+      "season": 1909,
+      "games": 1248,
+      "averageAttendance": 5956.599358974359
+    },
+    {
+      "season": 1910,
+      "games": 1254,
+      "averageAttendance": 6070.728070175439
+    },
+    {
+      "season": 1911,
+      "games": 1243,
+      "averageAttendance": 6514.634754625905
+    },
+    {
+      "season": 1912,
+      "games": 1241,
+      "averageAttendance": 6012.071716357776
+    },
+    {
+      "season": 1913,
+      "games": 1254,
+      "averageAttendance": 6349.844249201278
+    },
+    {
+      "season": 1914,
+      "games": 1884,
+      "averageAttendance": 4243.215613382899
+    },
+    {
+      "season": 1915,
+      "games": 1870,
+      "averageAttendance": 3870.3739967897272
+    },
+    {
+      "season": 1916,
+      "games": 1254,
+      "averageAttendance": 6571.698564593302
+    },
+    {
+      "season": 1917,
+      "games": 1253,
+      "averageAttendance": 5301.150837988826
+    },
+    {
+      "season": 1918,
+      "games": 1022,
+      "averageAttendance": 3716.4843444227004
+    },
+    {
+      "season": 1919,
+      "games": 1126,
+      "averageAttendance": 5369.54973357016
+    },
+    {
+      "season": 1920,
+      "games": 1248,
+      "averageAttendance": 7143.8163592622295
+    },
+    {
+      "season": 1921,
+      "games": 1272,
+      "averageAttendance": 6696.0165876777255
+    },
+    {
+      "season": 1922,
+      "games": 1247,
+      "averageAttendance": 7092.418473895582
+    },
+    {
+      "season": 1923,
+      "games": 1240,
+      "averageAttendance": 7319.7885391444715
+    },
+    {
+      "season": 1924,
+      "games": 1254,
+      "averageAttendance": 8039.326139088729
+    },
+    {
+      "season": 1925,
+      "games": 1277,
+      "averageAttendance": 7863.581176470589
+    },
+    {
+      "season": 1926,
+      "games": 1283,
+      "averageAttendance": 7909.590304925723
+    },
+    {
+      "season": 1927,
+      "games": 1275,
+      "averageAttendance": 8536.71653543307
+    },
+    {
+      "season": 1928,
+      "games": 1260,
+      "averageAttendance": 8505.453460620525
+    },
+    {
+      "season": 1929,
+      "games": 1262,
+      "averageAttendance": 9442.158187599363
+    },
+    {
+      "season": 1930,
+      "games": 1295,
+      "averageAttendance": 9393.570652173914
+    },
+    {
+      "season": 1931,
+      "games": 1261,
+      "averageAttendance": 8149.902303415409
+    },
+    {
+      "season": 1932,
+      "games": 1257,
+      "averageAttendance": 6871.032
+    },
+    {
+      "season": 1933,
+      "games": 1511,
+      "averageAttendance": 5494.542560553633
+    },
+    {
+      "season": 1934,
+      "games": 1511,
+      "averageAttendance": 6381.723465703971
+    },
+    {
+      "season": 1935,
+      "games": 1577,
+      "averageAttendance": 6003.002663115845
+    },
+    {
+      "season": 1936,
+      "games": 1573,
+      "averageAttendance": 6787.011960132891
+    },
+    {
+      "season": 1937,
+      "games": 1780,
+      "averageAttendance": 7175.150190114068
+    },
+    {
+      "season": 1938,
+      "games": 1671,
+      "averageAttendance": 7189.741811175337
+    },
+    {
+      "season": 1939,
+      "games": 1666,
+      "averageAttendance": 7341.263157894737
+    },
+    {
+      "season": 1940,
+      "games": 1643,
+      "averageAttendance": 8508.13115942029
+    },
+    {
+      "season": 1941,
+      "games": 1657,
+      "averageAttendance": 8355.648535564853
+    },
+    {
+      "season": 1942,
+      "games": 1713,
+      "averageAttendance": 7805.203093476799
+    },
+    {
+      "season": 1943,
+      "games": 1784,
+      "averageAttendance": 6776.771464646465
+    },
+    {
+      "season": 1944,
+      "games": 1844,
+      "averageAttendance": 7442.569436021831
+    },
+    {
+      "season": 1945,
+      "games": 1796,
+      "averageAttendance": 8975.171823568136
+    },
+    {
+      "season": 1946,
+      "games": 1847,
+      "averageAttendance": 13244.211478477853
+    },
+    {
+      "season": 1947,
+      "games": 1861,
+      "averageAttendance": 13873.230188679245
+    },
+    {
+      "season": 1948,
+      "games": 1794,
+      "averageAttendance": 14037.189239332096
+    },
+    {
+      "season": 1949,
+      "games": 1713,
+      "averageAttendance": 14089.981615233093
+    },
+    {
+      "season": 1950,
+      "games": 1244,
+      "averageAttendance": 14287.868971061092
+    },
+    {
+      "season": 1951,
+      "games": 1247,
+      "averageAttendance": 13355.044907778669
+    },
+    {
+      "season": 1952,
+      "games": 1248,
+      "averageAttendance": 12080.826121794871
+    },
+    {
+      "season": 1953,
+      "games": 1248,
+      "averageAttendance": 11829.939102564103
+    },
+    {
+      "season": 1954,
+      "games": 1243,
+      "averageAttendance": 13098.219001610307
+    },
+    {
+      "season": 1955,
+      "games": 1243,
+      "averageAttendance": 13654.586484312147
+    },
+    {
+      "season": 1956,
+      "games": 1248,
+      "averageAttendance": 13558.214743589744
+    },
+    {
+      "season": 1957,
+      "games": 1244,
+      "averageAttendance": 14075.243569131833
+    },
+    {
+      "season": 1958,
+      "games": 1245,
+      "averageAttendance": 14343.86655948553
+    },
+    {
+      "season": 1959,
+      "games": 1247,
+      "averageAttendance": 15879.076182838813
+    },
+    {
+      "season": 1960,
+      "games": 1246,
+      "averageAttendance": 16371.024879614768
+    },
+    {
+      "season": 1961,
+      "games": 1438,
+      "averageAttendance": 13379.045201668985
+    },
+    {
+      "season": 1962,
+      "games": 1631,
+      "averageAttendance": 13473.224539877301
+    },
+    {
+      "season": 1963,
+      "games": 1624,
+      "averageAttendance": 12899.512315270937
+    },
+    {
+      "season": 1964,
+      "games": 1634,
+      "averageAttendance": 13254.579559363525
+    },
+    {
+      "season": 1965,
+      "games": 1631,
+      "averageAttendance": 14080.681177191907
+    },
+    {
+      "season": 1966,
+      "games": 1620,
+      "averageAttendance": 15795.089506172839
+    },
+    {
+      "season": 1967,
+      "games": 1628,
+      "averageAttendance": 14950.33660933661
+    },
+    {
+      "season": 1968,
+      "games": 1633,
+      "averageAttendance": 14318.066135946112
+    },
+    {
+      "season": 1969,
+      "games": 1958,
+      "averageAttendance": 14269.335035750766
+    },
+    {
+      "season": 1970,
+      "games": 1956,
+      "averageAttendance": 14926.979550102249
+    },
+    {
+      "season": 1971,
+      "games": 1953,
+      "averageAttendance": 15305.358422939069
+    },
+    {
+      "season": 1972,
+      "games": 1877,
+      "averageAttendance": 14914.399041022909
+    },
+    {
+      "season": 1973,
+      "games": 1961,
+      "averageAttendance": 15787.416624171341
+    },
+    {
+      "season": 1974,
+      "games": 1959,
+      "averageAttendance": 15677.399693721287
+    },
+    {
+      "season": 1975,
+      "games": 1948,
+      "averageAttendance": 15640.93839835729
+    },
+    {
+      "season": 1976,
+      "games": 1952,
+      "averageAttendance": 16413.828893442624
+    },
+    {
+      "season": 1977,
+      "games": 2119,
+      "averageAttendance": 18672.76923076923
+    },
+    {
+      "season": 1978,
+      "games": 2117,
+      "averageAttendance": 19604.854511100613
+    },
+    {
+      "season": 1979,
+      "games": 2114,
+      "averageAttendance": 20989.06578324657
+    },
+    {
+      "season": 1980,
+      "games": 2120,
+      "averageAttendance": 20673.23962264151
+    },
+    {
+      "season": 1981,
+      "games": 1427,
+      "averageAttendance": 19768.048353188507
+    },
+    {
+      "season": 1982,
+      "games": 2123,
+      "averageAttendance": 21446.218558643428
+    },
+    {
+      "season": 1983,
+      "games": 2123,
+      "averageAttendance": 21737.76118699953
+    },
+    {
+      "season": 1984,
+      "games": 2119,
+      "averageAttendance": 21456.081170363377
+    },
+    {
+      "season": 1985,
+      "games": 2124,
+      "averageAttendance": 22514.290489642186
+    },
+    {
+      "season": 1986,
+      "games": 2124,
+      "averageAttendance": 22846.195856873823
+    },
+    {
+      "season": 1987,
+      "games": 2125,
+      "averageAttendance": 24997.318588235295
+    },
+    {
+      "season": 1988,
+      "games": 2117,
+      "averageAttendance": 25436.828058573454
+    },
+    {
+      "season": 1989,
+      "games": 2121,
+      "averageAttendance": 26509.290900518623
+    },
+    {
+      "season": 1990,
+      "games": 2120,
+      "averageAttendance": 26284.381603773585
+    },
+    {
+      "season": 1991,
+      "games": 2124,
+      "averageAttendance": 27260.737758945386
+    },
+    {
+      "season": 1992,
+      "games": 2126,
+      "averageAttendance": 26801.206961429914
+    },
+    {
+      "season": 1993,
+      "games": 2288,
+      "averageAttendance": 31156.93269230769
+    },
+    {
+      "season": 1994,
+      "games": 1601,
+      "averageAttendance": 31257.9506558401
+    },
+    {
+      "season": 1995,
+      "games": 2049,
+      "averageAttendance": 25430.153245485602
+    },
+    {
+      "season": 1996,
+      "games": 2300,
+      "averageAttendance": 26915.950434782608
+    },
+    {
+      "season": 1997,
+      "games": 2301,
+      "averageAttendance": 28262.5023902651
+    },
+    {
+      "season": 1998,
+      "games": 2463,
+      "averageAttendance": 29296.547300040602
+    },
+    {
+      "season": 1999,
+      "games": 2460,
+      "averageAttendance": 29137.45162601626
+    },
+    {
+      "season": 2000,
+      "games": 2461,
+      "averageAttendance": 30248.577001219015
+    },
+    {
+      "season": 2001,
+      "games": 2465,
+      "averageAttendance": 30114.842190669373
+    },
+    {
+      "season": 2002,
+      "games": 2461,
+      "averageAttendance": 28262.98293376676
+    },
+    {
+      "season": 2003,
+      "games": 2469,
+      "averageAttendance": 28202.261239368167
+    },
+    {
+      "season": 2004,
+      "games": 2463,
+      "averageAttendance": 30323.32846122615
+    },
+    {
+      "season": 2005,
+      "games": 2462,
+      "averageAttendance": 30998.5134037368
+    },
+    {
+      "season": 2006,
+      "games": 2460,
+      "averageAttendance": 31510.978455284552
+    },
+    {
+      "season": 2007,
+      "games": 2460,
+      "averageAttendance": 32850.20121951219
+    },
+    {
+      "season": 2008,
+      "games": 2461,
+      "averageAttendance": 32533.444128403087
+    },
+    {
+      "season": 2009,
+      "games": 2461,
+      "averageAttendance": 30443.90085331166
+    },
+    {
+      "season": 2010,
+      "games": 2463,
+      "averageAttendance": 30290.95168493707
+    },
+    {
+      "season": 2011,
+      "games": 2468,
+      "averageAttendance": 30477.517423014586
+    },
+    {
+      "season": 2012,
+      "games": 2468,
+      "averageAttendance": 31015.43233387358
+    },
+    {
+      "season": 2013,
+      "games": 2470,
+      "averageAttendance": 30669.707287449393
+    },
+    {
+      "season": 2014,
+      "games": 2463,
+      "averageAttendance": 30531.37352821762
+    },
+    {
+      "season": 2015,
+      "games": 2466,
+      "averageAttendance": 30591.42295214923
+    },
+    {
+      "season": 2016,
+      "games": 2464,
+      "averageAttendance": 30338.602678571428
+    },
+    {
+      "season": 2017,
+      "games": 2469,
+      "averageAttendance": 30172.24463345484
+    },
+    {
+      "season": 2018,
+      "games": 2465,
+      "averageAttendance": 28889.438945233265
+    },
+    {
+      "season": 2019,
+      "games": 2467,
+      "averageAttendance": 28453.12768544791
+    },
+    {
+      "season": 2020,
+      "games": 951,
+      "averageAttendance": 151.90851735015772
+    },
+    {
+      "season": 2021,
+      "games": 2467,
+      "averageAttendance": 19021.036076205917
+    },
+    {
+      "season": 2022,
+      "games": 2471,
+      "averageAttendance": 26861.77215702145
+    },
+    {
+      "season": 2023,
+      "games": 2472,
+      "averageAttendance": 29356.34708737864
+    },
+    {
+      "season": 2024,
+      "games": 2473,
+      "averageAttendance": 29643.31298018601
+    },
+    {
+      "season": 2025,
+      "games": 2478,
+      "averageAttendance": 29682.50443906376
+    }
+  ]
+}

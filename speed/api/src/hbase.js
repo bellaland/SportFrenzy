@@ -1,0 +1,133 @@
+import { createHash } from 'node:crypto';
+const VIEWS = new Set([
+    'game_by_id', 'games_by_date', 'team_season', 'head_to_head',
+    'player_profile', 'player_stats', 'leaderboard', 'game_plays'
+]);
+const tablePart = value => /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(value);
+const decode = data => Buffer.from(data, 'base64').toString('utf8');
+
+function decodeRows(payload) {
+    return (payload?.Row ?? []).flatMap(row => {
+        const cell = row?.Cell?.find(c => decode(c.column ?? '') === 'd:json');
+        if (!cell) return [];
+        return [{ rowKey: decode(row.key), data: JSON.parse(decode(cell.$)) }];
+    });
+}
+
+function getBase() {
+    const base = process.env.HBASE_REST_URL?.trim();
+    if (!base) {
+        const err = new Error('Historical HBase unavailable: configure HBASE_REST_URL and an SSH tunnel to the private HBase REST gateway');
+        err.status = 503; throw err;
+    }
+    const u = new URL(base);
+    if (!['127.0.0.1', 'localhost', '::1'].includes(u.hostname)) {
+        const err = new Error('HBASE_REST_URL must target loopback via a private SSH tunnel');
+        err.status = 503; throw err;
+    }
+    return base.replace(/\/$/, '');
+}
+
+async function requestRows(table, rowSpec, search = '') {
+    const url = `${getBase()}/${encodeURIComponent(table)}/${rowSpec}${search}`;
+    let response;
+    try {
+        response = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+    } catch (err) {
+        const e = new Error(`Cannot reach private HBase REST gateway: ${err.message}`);
+        e.status = 503; throw e;
+    }
+    if (response.status === 404) return [];
+    if (!response.ok) {
+        const e = new Error(`HBase REST returned HTTP ${response.status}`);
+        e.status = 502; throw e;
+    }
+    return decodeRows(await response.json());
+}
+
+export async function activeSnapshot() {
+    const ns = process.env.HBASE_NAMESPACE || 'sf';
+    if (!tablePart(ns)) throw new Error('Invalid HBase namespace');
+    const base = getBase();
+    const url = `${base}/${encodeURIComponent(`${ns}:catalog`)}/active`;
+    let res;
+    try {
+        res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+    } catch (error) {
+        const e = new Error(`Cannot reach private HBase REST gateway. Check the SSH tunnel to ${base}: ${error.message}`);
+        e.status = 503;
+        throw e;
+    }
+    if (!res.ok) throw new Error(`Active catalog lookup failed: HTTP ${res.status}`);
+    const body = await res.json();
+    const cell = body?.Row?.[0]?.Cell?.find(c => decode(c.column || '') === 'd:snapshot');
+    const snapshot = cell && decode(cell.$);
+    if (!snapshot || !tablePart(snapshot)) throw new Error('No valid active serving snapshot in sf:catalog');
+    return snapshot;
+}
+
+async function servingTable(view) {
+    if (!VIEWS.has(view)) throw new Error('Unsupported historical view');
+    const namespace = process.env.HBASE_NAMESPACE || 'sf';
+    const snapshot = await activeSnapshot();
+    return `${namespace}:${view}__${snapshot}`;
+}
+
+export async function historicalView(view, key) {
+    if (typeof key !== 'string' || !key || key.length > 256 || /[\/*\x00-\x1f]/.test(key)) {
+        const e = new Error('Invalid HBase row key'); e.status = 400; throw e;
+    }
+    const table = await servingTable(view);
+    const rows = await requestRows(table, encodeURIComponent(key));
+    return rows.find(r => r.rowKey === key)?.data ?? null;
+}
+
+export async function historicalPrefix(view, prefix, limit = 30) {
+    if (!['games_by_date', 'leaderboard', 'game_plays'].includes(view)) throw new Error('Unsupported prefix scan');
+    if (!/^[A-Za-z0-9_|]{1,100}$/.test(prefix)) {
+        const e = new Error('Invalid historical scan prefix'); e.status = 400; throw e;
+    }
+    const count = Math.min(100, Math.max(1, Number(limit) || 30));
+    const table = await servingTable(view);
+    const rows = await requestRows(table, `${encodeURIComponent(prefix)}*`, `?limit=${count}`);
+    return rows.filter(r => r.rowKey.startsWith(prefix)).slice(0, count).map(r => r.data);
+}
+
+export async function historicalGamesOnDate(date, limit = 30) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(`${date}T00:00:00Z`))) {
+        const e = new Error('Invalid date (use YYYY-MM-DD)'); e.status = 400; throw e;
+    }
+    const prefix = date.replaceAll('-', '') + '|';
+    return historicalPrefix('games_by_date', prefix, limit);
+}
+
+export async function historicalLeaderboard(season, metric, limit = 15) {
+    if (!/^\d{4}$/.test(String(season)) || !['home_runs', 'hits', 'pitching_strikeouts'].includes(metric)) {
+        const e = new Error('Invalid season or leaderboard metric'); e.status = 400; throw e;
+    }
+    return historicalPrefix('leaderboard', `${season}|${metric}|`, limit);
+}
+
+export const historicalGame = gameId => historicalView('game_by_id', gameId);
+
+export async function historicalPlays(gameId, limit = 60) {
+    if (!/^[A-Za-z0-9_]{5,80}$/.test(gameId)) {
+        const e = new Error('Invalid game ID'); e.status = 400; throw e;
+    }
+    const salt = createHash('sha256').update(gameId).digest('hex').slice(0, 1);
+    return historicalPrefix('game_plays', `${salt}|${gameId}|`, Math.min(limit, 100));
+}
+export async function catalogMetadata() {
+    const ns = process.env.HBASE_NAMESPACE || 'sf';
+    if (!tablePart(ns)) throw new Error('Invalid HBase namespace');
+    const base = getBase();
+    const res = await fetch(`${base}/${encodeURIComponent(`${ns}:catalog`)}/active`, {
+        headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000)
+    });
+    if (!res.ok) throw new Error(`Active catalog lookup failed: HTTP ${res.status}`);
+    const cells = (await res.json())?.Row?.[0]?.Cell ?? [];
+    const record = Object.fromEntries(cells.map(c => [decode(c.column || '').replace(/^d:/, ''), decode(c.$ || '')]));
+    if (!record.snapshot || !tablePart(record.snapshot)) throw new Error('Missing active serving snapshot');
+    return { snapshot: record.snapshot, batchRun: record.batch_run ?? null,
+        extendedRun: record.extended_run ?? null, updatedAt: record.updated_at ?? null };
+}

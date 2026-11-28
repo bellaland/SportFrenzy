@@ -1,0 +1,63 @@
+# Credentials and environment variables
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.aws/
+
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+
+# Build artifacts
+target/
+dist/
+build/
+*.jar
+
+# Large datasets and generated data
+data/raw/
+data/processed/
+*.zip
+*.parquet
+*.orc
+
+# Logs and temporary files
+*.log
+.DS_Store
+# IDE configurations
+.idea/
+.metals/
+.bloop/
+.bsp/
+.vscode/
+
+# Backup files
+*.before-*
+*.backup
+*.orig
+*.rej
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# API response snapshots
+/mlb-matches.json
+/sportstats.json
+/ticketmaster-history.json
+/ticketmaster.json
+
+# Generated files
+node_modules/
+target/
+dist/
+__pycache__/
+.venv/
+.DS_Store
+

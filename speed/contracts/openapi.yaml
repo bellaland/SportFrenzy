@@ -1,0 +1,440 @@
+openapi: 3.1.0
+info:
+  title: SportsFrenzy MLB API
+  version: 0.1.0
+  description: >-
+    Development contract for normalized real-time provider observations and
+    explicitly labeled historical replay, and Cognito-protected local-prototype feedback. Read-only historical HBase lookup
+    is optional and requires private HBase REST (Stargate) configuration.
+servers:
+  - url: http://127.0.0.1:4000
+paths:
+  /api/auth/status:
+    get:
+      summary: Whether Cognito access-token verification is configured
+      responses:
+        '200':
+          description: Authentication configuration (no secrets)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean }
+                  feedbackRequiresLogin: { type: boolean }
+  /api/auth/me:
+    get:
+      summary: Validate user's Amazon Cognito access token and return limited identity
+      security:
+        - cognitoAccess: []
+      responses:
+        '200':
+          description: Verified Cognito access JWT
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/feedback:
+    post:
+      summary: Submit fan feedback for an observed game or replay (authenticated local prototype)
+      description: Disabled for remote callers and production until durable persistent storage is implemented. The server derives the user identity from the verified JWT.
+      security:
+        - cognitoAccess: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entityId, rating]
+              properties:
+                entityId: { type: string, minLength: 3, maxLength: 256 }
+                rating: { type: integer, minimum: 1, maximum: 5 }
+                comment: { type: string, maxLength: 280 }
+      responses:
+        '201':
+          description: Local-prototype feedback accepted
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/feedback/summary:
+    get:
+      summary: Aggregate observed game feedback, without exposing user identities
+      parameters:
+        - in: query
+          name: entityId
+          schema: { type: string }
+      responses:
+        '200':
+          description: Rating count, mean and prototype mode
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /api/overview:
+    get:
+      summary: Homepage Gold overview metrics (requires exported overview.json)
+      responses:
+        '200':
+          description: Gold summary if catalog available, otherwise null with catalogReady=false
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /api/history/search:
+    get:
+      summary: Search historical games by date, matchup or team; player/team name searches use exported Gold indexes
+      parameters:
+        - in: query
+          name: type
+          schema: { type: string, enum: [games, players, teams], default: games }
+        - in: query
+          name: q
+          schema: { type: string, maxLength: 100 }
+        - in: query
+          name: date
+          schema: { type: string, format: date }
+        - in: query
+          name: season
+          schema: { type: string, pattern: '^\d{4}$' }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 50 }
+      responses:
+        '200':
+          description: Source and ready indicator with bounded matching rows
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/ml/status:
+    get:
+      summary: Report saved Spark MLlib training/evaluation metrics (not deployed inference)
+      responses:
+        '200':
+          description: Evaluated model metrics or null if not trained yet
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /api/pipeline/status:
+    get:
+      summary: Observed local stream/provider metrics and HBase metadata, not live YARN job metrics
+      responses:
+        '200':
+          description: Pipeline observability status
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /api/health:
+    get:
+      summary: Health and active transport configuration
+      responses:
+        '200':
+          description: Health status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+                  transport: { type: string, enum: [local, kafka] }
+                  historicalGateway: { type: boolean }
+  /api/providers/status:
+    get:
+      summary: Credential presence, last provider poll result and errors; never returns keys
+      responses:
+        '200':
+          description: Provider state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object, additionalProperties: true }
+  /api/history/status:
+    get:
+      summary: Resolve active historical snapshot using private HBase REST
+      responses:
+        '200':
+          description: HBase connectivity and active snapshot
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/history/games:
+    get:
+      summary: Historical games on a date, read from sf:games_by_date__ACTIVE
+      parameters:
+        - in: query
+          name: date
+          schema: { type: string, format: date, default: '2025-07-04' }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 50, default: 30 }
+      responses:
+        '200':
+          description: Bounded HBase prefix scan
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/history/leaderboard:
+    get:
+      summary: Historical season leaderboards from sf:leaderboard__ACTIVE
+      parameters:
+        - in: query
+          name: season
+          schema: { type: integer, default: 2025 }
+        - in: query
+          name: metric
+          schema: { type: string, enum: [hits, home_runs, pitching_strikeouts], default: home_runs }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 50, default: 15 }
+      responses:
+        '200':
+          description: Ranked players
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/live/games:
+    get:
+      summary: Latest provider game scores (not replay)
+      responses:
+        '200': { $ref: '#/components/responses/UpdateList' }
+  /api/replay/games:
+    get:
+      summary: Latest replay game state
+      responses:
+        '200': { $ref: '#/components/responses/UpdateList' }
+  /api/events:
+    get:
+      summary: Latest Ticketmaster event observations
+      responses:
+        '200': { $ref: '#/components/responses/UpdateList' }
+  /api/feed:
+    get:
+      summary: Recent normalized observations and replay messages
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 250, default: 50 }
+      responses:
+        '200': { $ref: '#/components/responses/UpdateList' }
+  /api/stream:
+    get:
+      summary: SSE stream of snapshot and update events
+      description: >-
+        A snapshot event is sent on connection, then update events as messages
+        arrive. Clients reconnect automatically using EventSource. This
+        stream is an observation feed, not confirmation that Spark/HBase has
+        persisted the message.
+      responses:
+        '200':
+          description: Event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                examples:
+                  snapshot:
+                    value: "event: snapshot\ndata: {\"games\":[],\"replayGames\":[],\"events\":[],\"feed\":[]}\n\n"
+  /api/history/games/{gameId}:
+    get:
+      summary: Read game record from activated batch snapshot via optional HBase REST
+      parameters:
+        - in: path
+          name: gameId
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        '200':
+          description: Historical game JSON
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object, additionalProperties: true }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/history/players/{playerId}:
+    get:
+      summary: Lookup historical player in activated HBase snapshot
+      parameters:
+        - in: path
+          name: playerId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/HistoricalObject' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/history/player-stats/{playerId}/{season}:
+    get:
+      summary: Lookup player season in activated HBase snapshot
+      parameters:
+        - in: path
+          name: playerId
+          required: true
+          schema: { type: string }
+        - in: path
+          name: season
+          required: true
+          schema: { type: integer, minimum: 1800, maximum: 9999 }
+      responses:
+        '200': { $ref: '#/components/responses/HistoricalObject' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/history/team-season/{idSystem}/{teamId}/{season}:
+    get:
+      summary: Lookup team-season by explicit ID system (Retrosheet or Lahman)
+      parameters:
+        - in: path
+          name: idSystem
+          required: true
+          schema: { type: string, enum: [retro, lahman] }
+        - in: path
+          name: teamId
+          required: true
+          schema: { type: string }
+        - in: path
+          name: season
+          required: true
+          schema: { type: integer, minimum: 1800, maximum: 9999 }
+      responses:
+        '200': { $ref: '#/components/responses/HistoricalObject' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/dev/ingest:
+    post:
+      summary: Local development ingress; never enable in production
+      description: >-
+        Requires X-Dev-Token, is disabled when NODE_ENV=production, and is
+        intended only for a loopback-bound local demo.
+      parameters:
+        - in: header
+          name: X-Dev-Token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Update' }
+      responses:
+        '202':
+          description: Accepted or duplicate
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted: { type: boolean }
+        '403': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    cognitoAccess:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: RS256 Cognito access token (not ID token), verified by Node against issuer and client ID
+  responses:
+    HistoricalObject:
+      description: HBase historical record
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data: { type: object, additionalProperties: true }
+    UpdateList:
+      description: List of normalized updates
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items: { $ref: '#/components/schemas/Update' }
+    Error:
+      description: Error information
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+  schemas:
+    Update:
+      type: object
+      additionalProperties: false
+      required:
+        - schemaVersion
+        - messageId
+        - kind
+        - source
+        - entityId
+        - canonicalGameId
+        - isReplay
+        - sessionId
+        - sourceUpdatedAt
+        - occurredAt
+        - observedAt
+        - data
+      properties:
+        schemaVersion: { type: string, const: '1.0' }
+        messageId: { type: string, pattern: '^[a-f0-9]{64}$' }
+        kind: { type: string, enum: [score, event, play] }
+        source: { type: string, enum: [sportstats, ticketmaster, retrosheet_replay, demo] }
+        entityId: { type: string, minLength: 1, maxLength: 256 }
+        canonicalGameId: { type: [string, 'null'] }
+        isReplay: { type: boolean }
+        sessionId: { type: [string, 'null'] }
+        sourceUpdatedAt: { type: [string, 'null'], format: date-time }
+        occurredAt: { type: [string, 'null'], format: date-time }
+        observedAt: { type: string, format: date-time }
+        data:
+          oneOf:
+            - $ref: '#/components/schemas/ScoreData'
+            - $ref: '#/components/schemas/EventData'
+            - $ref: '#/components/schemas/PlayData'
+    ScoreData:
+      type: object
+      required: [homeTeam, awayTeam, homeScore, awayScore, status]
+      properties:
+        matchId: { type: [string, 'null'] }
+        league: { type: [string, 'null'] }
+        homeTeam: { type: [string, 'null'] }
+        awayTeam: { type: [string, 'null'] }
+        homeScore: { type: [integer, 'null'] }
+        awayScore: { type: [integer, 'null'] }
+        status: { type: string }
+        startAt: { type: [string, 'null'] }
+        leagueCode: { type: [string, 'null'] }
+        queryDate: { type: [string, 'null'] }
+    EventData:
+      type: object
+      required: [eventId, name]
+      properties:
+        eventId: { type: string }
+        name: { type: string }
+        startAt: { type: [string, 'null'] }
+        localDate: { type: [string, 'null'] }
+        timezone: { type: [string, 'null'] }
+        status: { type: string }
+        venue: { type: [string, 'null'] }
+        city: { type: [string, 'null'] }
+        url: { type: [string, 'null'] }
+    PlayData:
+      type: object
+      required: [gameId, playOrdinal, description]
+      properties:
+        gameId: { type: string }
+        playOrdinal: { type: integer, minimum: 0 }
+        inning: { type: [integer, 'null'] }
+        description: { type: string }
