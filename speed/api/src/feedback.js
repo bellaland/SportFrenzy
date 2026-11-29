@@ -50,5 +50,48 @@ export function submitFeedback(value, verifiedUser) {
     fs.appendFileSync(filePath(), `${JSON.stringify(record)}\n`, { mode: 0o600 });
     bySession.set(k, record);
     lastSubmission.set(k, now);
-    return feedbackSummary(entityId);
+    return {
+        ...feedbackSummary(entityId),
+        myReview: personalFeedback(
+            verifiedUser,
+            entityId
+        )[0] || null
+    };
+}
+
+
+export function personalFeedback(
+    verifiedUser,
+    entityId = ''
+) {
+    if (!verifiedUser?.sub) {
+        throw Object.assign(
+            new Error('Sign in required'),
+            { status: 401 }
+        );
+    }
+
+    read();
+
+    const userKey = createHash('sha256')
+        .update(verifiedUser.sub)
+        .digest('hex');
+
+    return [...bySession.values()]
+        .filter(row =>
+            row.userKey === userKey &&
+            (!entityId || row.entityId === entityId)
+        )
+        .sort((a, b) =>
+            String(b.createdAt).localeCompare(
+                String(a.createdAt)
+            )
+        )
+        .map(row => ({
+            id: row.id,
+            entityId: row.entityId,
+            rating: row.rating,
+            comment: row.comment,
+            createdAt: row.createdAt
+        }));
 }

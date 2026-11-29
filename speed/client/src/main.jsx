@@ -1,7 +1,25 @@
+import {
+    sharedReplayId,
+    rememberReplay,
+    ReplayShareButton,
+    RecentReplays
+} from './replay-sharing.jsx';
+
+import { LiveScheduleSummary } from './live-summary.jsx';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { useCognitoAuth } from './auth.js';
+
+import {
+    useFanProfile,
+    FanAccountMenu,
+    FanProfile,
+    FanReviewPage,
+    FanReviews,
+    accountRequest
+} from './account.jsx';
+
 
 const API = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:4000';
 const NAV = [
@@ -62,40 +80,111 @@ function Stream({ onStatus }) {
     }, [onStatus]);
     return null;
 }
+
 function useLiveStream() {
-    const [data, setData] = useState(EMPTY);
-    const [connection, setConnection] = useState('connecting');
+    const [data, setData] = useState({
+        ...EMPTY,
+        activity: []
+    });
+
+    const [connection, setConnection] =
+        useState('connecting');
+
     useEffect(() => {
-        const source = new EventSource(`${API}/api/stream`);
-        source.onopen = () => setConnection('connected');
-        source.onerror = () => setConnection('reconnecting');
-        source.addEventListener('snapshot', event => {
-            const snap = JSON.parse(event.data);
+        let active = true;
+        let connected = false;
+        let pending = false;
+
+        const controller =
+            new AbortController();
+
+        const source =
+            new EventSource(`${API}/api/stream`);
+
+        function applySnapshot(snapshot) {
+            if (!active) return;
+
             setData({
                 ...EMPTY,
-                ...snap,
+                ...snapshot,
+
                 eventsReady: true,
-                feed: [...(snap.feed || [])].reverse()
+
+                activity:
+                    snapshot.activity || [],
+
+                feed: [
+                    ...(snapshot.feed || [])
+                ].reverse()
             });
-        });
-        source.addEventListener('update', event => {
-            const msg = JSON.parse(event.data);
-            setData(prev => {
-                const group = msg.kind === 'event' ? 'events' : msg.isReplay ? 'replayGames' : 'games';
-                const next = { ...prev, feed: [msg, ...prev.feed.filter(x => x.messageId !== msg.messageId)].slice(0, 100) };
-                if (msg.kind !== 'play' && msg.kind !== 'event') {
-                    next[group] = [
-                        msg,
-                        ...prev[group].filter(x => x.entityId !== msg.entityId)
-                    ].slice(0, 250);
+        }
+
+        source.onopen = () => {
+            connected = true;
+            setConnection('connected');
+        };
+
+        source.onerror = () => {
+            connected = false;
+            setConnection('reconnecting');
+        };
+
+        source.addEventListener(
+            'snapshot',
+            event => {
+                try {
+                    applySnapshot(
+                        JSON.parse(event.data)
+                    );
+                } catch {
+                    // Wait for the next valid snapshot.
                 }
-                return next;
-            });
-        });
-        return () => source.close();
+            }
+        );
+
+        // HTTP recovery also supports environments where
+        // a persistent SSE connection is unavailable.
+        async function recover() {
+            if (!active || connected || pending) {
+                return;
+            }
+
+            pending = true;
+
+            try {
+                const snapshot = await fetchJson(
+                    '/api/live/snapshot',
+                    { signal: controller.signal }
+                );
+
+                if (!connected) {
+                    applySnapshot(snapshot);
+                }
+            } catch {
+                // Preserve last known data during a failure.
+            } finally {
+                pending = false;
+            }
+        }
+
+        void recover();
+
+        const timer =
+            setInterval(recover, 15000);
+
+        return () => {
+            active = false;
+            controller.abort();
+            source.close();
+            clearInterval(timer);
+        };
+
     }, []);
+
     return { data, connection };
 }
+
+
 function Badge({ children, kind = 'blue' }) { return <span className={`badge badge-${kind}`}>{children}</span>; }
 function Heading({ kicker, title, desc }) {
     return <div className="page-heading"><div className="kicker">{kicker}</div><h1>{title}</h1>{desc && <p>{desc}</p>}</div>;
@@ -782,40 +871,1515 @@ function Feedback({ items, historyGames = [], auth, onLogin }) {
         {message && <Notice>{message}</Notice>}
     </Panel>;
 }
-function Live({ live, auth, go }) {
-    const [provider, loadProvider] = useRequest();
-    const [recent, loadRecent] = useRequest();
-    const [selected, setSelected] = useState(null);
-    useEffect(() => { void loadProvider('/api/providers/status'); const t = setInterval(() => void loadProvider('/api/providers/status'), 30000); return () => clearInterval(t); }, []);
-    useEffect(() => { void loadRecent('/api/history/recent?limit=8'); }, []);
+
+function LiveScoreCard({
+    game,
+    replay = false,
+    onOpen
+}) {
+    const d = game.data || {};
+
+    const completed =
+        d.completed === true ||
+        finishedScore(game);
+
+    const status = completed
+        ? 'FINAL'
+        : replay
+            ? 'REPLAY'
+            : String(
+                d.statusText ||
+                d.status ||
+                'Score reported'
+            );
+
+    return <article className="game-search-card">
+        <div className="card-top">
+            <span className="eyebrow">
+                {replay
+                    ? 'HISTORICAL REPLAY'
+                    : d.startAt
+                        ? formatGameDate(d.startAt)
+                        : 'MLB GAME'}
+            </span>
+
+            <Badge kind={
+                replay
+                    ? 'gold'
+                    : completed
+                        ? 'blue'
+                        : 'red'
+            }>
+                {status}
+            </Badge>
+        </div>
+
+        <div className="game-search-score">
+            <div className="game-side">
+                <small>AWAY</small>
+                <strong>
+                    {d.awayTeam || 'Away team'}
+                </strong>
+                <b>{d.awayScore ?? '—'}</b>
+            </div>
+
+            <span className="game-score-divider">
+                :
+            </span>
+
+            <div className="game-side">
+                <small>HOME</small>
+                <strong>
+                    {d.homeTeam || 'Home team'}
+                </strong>
+                <b>{d.homeScore ?? '—'}</b>
+            </div>
+        </div>
+
+        {d.inning != null &&
+            <p className="muted">
+                Inning {d.inning}
+                {' '}
+                {d.halfInning ||
+                    d.half_inning ||
+                    ''}
+            </p>
+        }
+
+        {d.lastPlay &&
+            <p className="live-last-play">
+                {d.lastPlay}
+            </p>
+        }
+
+        <div className="card-bottom">
+            <span>
+                {replay
+                    ? 'Recorded game'
+                    : 'Latest reported score'}
+            </span>
+
+            <button
+                type="button"
+                className="text-button"
+                onClick={() => onOpen(game)}
+            >
+                View details
+            </button>
+        </div>
+    </article>;
+}
+
+
+function HistoricalReplay() {
+    const overview = useDirectoryRequest(
+        '/api/overview'
+    );
+
+    const [season, setSeason] = useState('');
+    const [team, setTeam] = useState('');
+    const [date, setDate] = useState('');
+
+    const [filters, setFilters] =
+        useState(null);
+
+    const [page, setPage] = useState(1);
+
+    const [game, setGame] = useState(() => {
+        const id = sharedReplayId();
+
+        return id ? { game_id: id } : null;
+    });
+
+    const years = [
+        ...(overview.data?.data?.seasons || [])
+    ].map(row => String(row.season))
+        .sort((a, b) => Number(b) - Number(a));
+
+    const selectedSeason =
+        season ||
+        String(
+            years.find(year => Number(year) <= 2025) ||
+            years[0] ||
+            ''
+        );
+
+    const query = new URLSearchParams({
+        season:
+            filters?.season ||
+            selectedSeason,
+
+        team:
+            filters?.team || '',
+
+        date:
+            filters?.date || '',
+
+        page: String(page),
+        limit: '24'
+    });
+
+    const games = useDirectoryRequest(
+        selectedSeason
+            ? `/api/history/game-search?${query}`
+            : null
+    );
+
+    const rows = games.data?.data || [];
+
+    const dateConflict =
+        date &&
+        selectedSeason &&
+        date.slice(0, 4) !== selectedSeason;
+
+    function search(event) {
+        event.preventDefault();
+
+        setPage(1);
+        setGame(null);
+
+        setFilters({
+            season: selectedSeason,
+            team: team.trim(),
+            date
+        });
+    }
+
     return <>
-        <Heading kicker="MLB MATCHUPS" title="Live Games & Events" desc="Scores, finished games, and upcoming baseball events." />
-        
-        <p className="muted">Follow the latest scores, explore completed games, and discover upcoming matchups. Game replays are labeled separately.</p>
-        <Panel title="Latest game scores" action={<Badge kind="red">MLB scores</Badge>}>
-            {live.games.length ? <div className="cards">{live.games.slice(0,12).map(x => <GameCard key={x.entityId} game={x} type="provider" onClick={d => setSelected({record:d,kind:'provider',title:`${d.awayTeam || 'Away'} vs ${d.homeTeam || 'Home'}`})}/>)}</div>
-                : <Notice>No MLB games reported for today. Check recent results below.</Notice>}
+        <Panel title="Choose a historical game">
+            <p className="muted">
+                Replay actual recorded MLB games at
+                your own pace. Your playback is
+                independent of other users.
+            </p>
+
+            <form
+                className="form-grid"
+                onSubmit={search}
+            >
+                <label>
+                    Season
+
+                    <select
+                        value={selectedSeason}
+                        onChange={e => {
+                            setSeason(e.target.value);
+                            setFilters(null);
+                            setPage(1);
+                            setDate('');
+                            setGame(null);
+                        }}
+                    >
+                        {!years.length &&
+                            <option value="">
+                                Loading seasons…
+                            </option>
+                        }
+
+                        {years.map(year =>
+                            <option
+                                key={year}
+                                value={year}
+                            >
+                                {year}
+                            </option>
+                        )}
+                    </select>
+                </label>
+
+                <label>
+                    Team
+
+                    <input
+                        maxLength={100}
+                        value={team}
+                        placeholder="Dodgers, Yankees, White Sox…"
+                        onChange={e =>
+                            setTeam(e.target.value)
+                        }
+                    />
+                </label>
+
+                <label>
+                    Game date
+
+                    <input
+                        type="date"
+                        value={date}
+                        min={selectedSeason
+                            ? `${selectedSeason}-01-01`
+                            : undefined}
+
+                        max={selectedSeason
+                            ? `${selectedSeason}-12-31`
+                            : undefined}
+
+                        onChange={e =>
+                            setDate(e.target.value)
+                        }
+                    />
+                </label>
+
+                <div className="wide game-filter-actions">
+                    <button
+                        type="submit"
+                        disabled={
+                            !selectedSeason ||
+                            Boolean(dateConflict)
+                        }
+                    >
+                        Find games
+                    </button>
+
+                    <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => {
+                            setTeam('');
+                            setDate('');
+                            setFilters(null);
+                            setPage(1);
+                            setGame(null);
+                        }}
+                    >
+                        Clear filters
+                    </button>
+                </div>
+
+                {dateConflict &&
+                    <Notice tone="warn">
+                        Choose a date within the
+                        selected season.
+                    </Notice>
+                }
+            </form>
+
+            {overview.error &&
+                <Notice tone="warn">
+                    Season information is unavailable.
+                </Notice>}
+
+            {games.loading
+                ? <Notice>Loading games…</Notice>
+
+                : games.error ||
+                    games.data?.ready === false
+                    ? <Notice tone="warn">
+                        Historical games are unavailable.
+                    </Notice>
+
+                    : rows.length
+                        ? <>
+                            <label className="replay-game-picker">
+                                Matchup
+
+                                <select
+                                    value={game?.game_id || ''}
+                                    onChange={e => {
+                                        const selected =
+                                            rows.find(row =>
+                                                row.game_id ===
+                                                    e.target.value
+                                            );
+
+                                        setGame(
+                                            selected || null
+                                        );
+                                    }}
+                                >
+                                    <option value="">
+                                        Select a matchup
+                                    </option>
+
+                                    {game?.game_id &&
+                                    !rows.some(row =>
+                                        row.game_id === game.game_id
+                                    ) &&
+                                    <option value={game.game_id}>
+                                        Shared or recently replayed game
+                                    </option>
+                                }
+
+                                    {rows.map(row =>
+                                        <option
+                                            key={row.game_id}
+                                            value={row.game_id}
+                                        >
+                                            {row.game_date}
+                                            {' · '}
+                                            {nameOr(
+                                                row.away_team_name,
+                                                row.away_team_code
+                                            )}
+                                            {' vs '}
+                                            {nameOr(
+                                                row.home_team_name,
+                                                row.home_team_code
+                                            )}
+                                        </option>
+                                    )}
+                                </select>
+                            </label>
+
+                            <DirectoryPagination
+                                result={games.data}
+                                onPage={value => {
+                                    setPage(value);
+                                    setGame(null);
+                                }}
+                            />
+                        </>
+
+                        : <Notice>
+                            No matching games are available.
+                        </Notice>
+            }
         </Panel>
-        <Panel title="Recent completed MLB games" action={<Badge>Final scores</Badge>}>
-            {recent.loading ? <Notice>Loading completed games…</Notice>
-                : recent.error ? <Notice tone="warn">Recent results are temporarily unavailable.</Notice>
-                    : recent.data?.ready === false ? <Notice>Recent results are temporarily unavailable.</Notice>
-                        : recent.data?.data?.length ? <div className="cards">{recent.data.data.map((game, i) => <GameCard key={`${game.game_id}-${i}`} game={game} type="catalog" onClick={d => setSelected({record:d,kind:'game',title:`${nameOr(d.away_team_name,d.away_team_code)} vs ${nameOr(d.home_team_name,d.home_team_code)}`,status:'Completed MLB game'})}/>)}</div>
-                            : <Notice>No completed historical games available.</Notice>}
-            <p className="muted">Final scores from previously completed MLB games.</p>
+
+        {game &&
+            <HistoricalReplayPlayer
+                key={game.game_id}
+                gameId={game.game_id}
+            />
+        }
+
+        <RecentReplays
+            onOpen={row => {
+                setGame({
+                    game_id: row.gameId
+                });
+            }}
+        />
+    </>;
+}
+
+function HistoricalReplayPlayer({ gameId }) {
+    const request = useDirectoryRequest(
+        `/api/history/games/${
+            encodeURIComponent(gameId)
+        }/replay`
+    );
+
+    const [cursor, setCursor] = useState(0);
+
+    const [playing, setPlaying] =
+        useState(false);
+
+    const [speed, setSpeed] = useState(1);
+
+    const replay = request.data?.game?.gameId ===
+        gameId
+            ? request.data
+            : null;
+
+    const frames = replay?.frames || [];
+    const total = frames.length;
+
+    // Index zero is the initial recorded scoreboard.
+    // Index one represents the first completed play.
+    const frame =
+        cursor > 0
+            ? frames[cursor - 1]
+            : null;
+
+    const initial = frames[0];
+
+    const ended =
+        total > 0 && cursor >= total;
+
+    useEffect(() => {
+        if (!playing || !total) return;
+
+        if (cursor >= total) {
+            setPlaying(false);
+            return;
+        }
+
+        const timer = setTimeout(() => {
+            setCursor(value =>
+                Math.min(total, value + 1)
+            );
+        }, 2000 / speed);
+
+        return () => clearTimeout(timer);
+
+    }, [playing, cursor, total, speed]);
+
+    const replayStarted = cursor > 0;
+
+    useEffect(() => {
+        if (replayStarted &&
+            replay?.ready &&
+            total > 0) {
+            rememberReplay(replay.game);
+        }
+    }, [replayStarted, replay, total]);
+
+    function seek(value) {
+        setPlaying(false);
+
+        setCursor(
+            Math.max(
+                0,
+                Math.min(total, value)
+            )
+        );
+    }
+
+    if (request.loading) {
+        return <Panel title="Historical replay">
+            <Notice>
+                Loading recorded play-by-play…
+            </Notice>
+        </Panel>;
+    }
+
+    if (request.error) {
+        return <Panel title="Historical replay">
+            <Notice tone="warn">
+                Historical play-by-play is temporarily
+                unavailable. Try another game.
+            </Notice>
+        </Panel>;
+    }
+
+    if (!replay?.ready || !total) {
+        return <Panel title="Historical replay">
+            <Notice>
+                {replay?.warning ||
+                    'No usable play-by-play is available for this game.'}
+            </Notice>
+        </Panel>;
+    }
+
+    const game = replay.game;
+
+    const awayScore = frame
+        ? frame.awayScore
+        : initial.awayScoreBefore;
+
+    const homeScore = frame
+        ? frame.homeScore
+        : initial.homeScoreBefore;
+
+    const outs = frame
+        ? frame.outsAfter
+        : initial.outsBefore;
+
+    const currentInning = frame || initial;
+
+    return <Panel
+        title="Historical game replay"
+        action={<Badge kind="gold">REPLAY</Badge>}
+    >
+        <ReplayShareButton gameId={gameId}/>
+
+        <div className="personal-replay-board">
+            <div className="personal-replay-heading">
+                <span>HISTORICAL REPLAY</span>
+
+                <span>
+                    {formatGameDate(game.date)}
+                </span>
+            </div>
+
+            <div className="replay-inning">
+                {ended
+                    ? replay.sequenceVerified
+                        ? 'Recorded sequence finished'
+                        : 'End of available plays'
+
+                    : cursor === 0
+                        ? 'Ready to play'
+
+                        : `${
+                            currentInning.halfInning === 'top'
+                                ? 'Top'
+                                : 'Bottom'
+                        } · Inning ${currentInning.inning}`}
+            </div>
+
+            <div className="replay-score-grid">
+                <div>
+                    <small>AWAY</small>
+                    <strong>{game.awayTeam}</strong>
+                    <b>{awayScore}</b>
+                </div>
+
+                <span>–</span>
+
+                <div>
+                    <small>HOME</small>
+                    <strong>{game.homeTeam}</strong>
+                    <b>{homeScore}</b>
+                </div>
+            </div>
+
+            {outs != null &&
+                <div className="replay-outs">
+                    <span>Outs</span>
+
+                    {[1, 2, 3].map(value =>
+                        <span
+                            key={value}
+                            className={
+                                value <= outs
+                                    ? 'replay-out active'
+                                    : 'replay-out'
+                            }
+                        />
+                    )}
+
+                    <span>{outs}</span>
+                </div>
+            }
+        </div>
+
+        <div className="replay-current-play">
+            <small>
+                {cursor
+                    ? `PLAY ${cursor} OF ${total}`
+                    : 'GAME READY'}
+            </small>
+
+            <h3>
+                {frame?.description ||
+                    'Start the historical replay'}
+            </h3>
+
+            {frame?.battingTeam &&
+                <p>
+                    Batting: {frame.battingTeam}
+                </p>
+            }
+
+            {frame?.batterName &&
+                <p>
+                    Batter: {frame.batterName}
+                </p>
+            }
+
+            {frame?.pitcherName &&
+                <p>
+                    Pitcher: {frame.pitcherName}
+                </p>
+            }
+
+            {frame?.runsOnPlay > 0 &&
+                <p className="replay-scoring">
+                    {frame.runsOnPlay}
+                    {' '}
+                    {frame.runsOnPlay === 1
+                        ? 'run scored'
+                        : 'runs scored'}
+                    {' · '}
+                    {frame.battingTeam}
+                </p>
+            }
+
+            {frame &&
+                frame.description === 'Recorded baseball play' &&
+                frame.sourceEvent &&
+                    <small className="muted">
+                        Original play notation:
+                        {' '}
+                        {frame.sourceEvent}
+                    </small>
+            }
+        </div>
+
+        <label className="replay-progress-label">
+            Replay progress: {cursor} / {total}
+
+            <input
+                type="range"
+                min={0}
+                max={total}
+                step={1}
+                value={cursor}
+                onChange={e =>
+                    seek(Number(e.target.value))
+                }
+            />
+        </label>
+
+        <div className="replay-controls">
+            <button
+                type="button"
+                onClick={() => {
+                    if (ended) setCursor(0);
+
+                    setPlaying(value => !value);
+                }}
+            >
+                {playing
+                    ? 'Pause'
+                    : ended
+                        ? 'Replay again'
+                        : cursor > 0
+                            ? 'Resume'
+                            : 'Start replay'}
+            </button>
+
+            <button
+                type="button"
+                className="secondary-button"
+                disabled={cursor === 0}
+                onClick={() =>
+                    seek(cursor - 1)
+                }
+            >
+                Previous play
+            </button>
+
+            <button
+                type="button"
+                className="secondary-button"
+                disabled={ended}
+                onClick={() =>
+                    seek(cursor + 1)
+                }
+            >
+                Next play
+            </button>
+
+            <button
+                type="button"
+                className="secondary-button"
+                onClick={() => seek(0)}
+            >
+                Restart
+            </button>
+        </div>
+
+        <div className="replay-speed">
+            <span>Playback speed</span>
+
+            {[1, 2, 5, 10].map(value =>
+                <button
+                    key={value}
+                    type="button"
+                    aria-pressed={speed === value}
+                    className={
+                        speed === value
+                            ? 'analytics-tab active'
+                            : 'secondary-button'
+                    }
+                    onClick={() =>
+                        setSpeed(value)
+                    }
+                >
+                    {value}×
+                </button>
+            )}
+        </div>
+
+        {replay.warning &&
+            <Notice tone="warn">
+                {replay.warning}
+                {' '}
+                Only verified available plays are shown.
+            </Notice>
+        }
+
+        {ended && replay.sequenceVerified &&
+            <Notice>
+                The replayed score matches the
+                recorded historical final score:
+                {' '}
+                {game.awayTeam}
+                {' '}
+                {game.recordedAwayScore}
+                {' – '}
+                {game.recordedHomeScore}
+                {' '}
+                {game.homeTeam}.
+            </Notice>
+        }
+
+        {cursor > 0 &&
+            <div className="replay-timeline">
+                <h3>Recent plays</h3>
+
+                {frames
+                    .slice(
+                        Math.max(0, cursor - 6),
+                        cursor
+                    )
+                    .reverse()
+                    .map(item =>
+                        <div
+                            className="live-activity-item"
+                            key={item.playOrdinal}
+                        >
+                            <span className={
+                                item.runsOnPlay > 0
+                                    ? 'live-activity-dot score'
+                                    : 'live-activity-dot'
+                            }/>
+
+                            <div>
+                                <strong>
+                                    {item.description}
+                                </strong>
+
+                                <p>
+                                    Inning {item.inning}
+                                    {' · '}
+                                    {item.battingTeam}
+                                </p>
+
+                                <small>
+                                    {item.batterName || ''}
+                                    {item.runsOnPlay > 0
+                                        ? ` · ${item.runsOnPlay} run(s)`
+                                        : ''}
+                                </small>
+                            </div>
+
+                            <time>
+                                {item.awayScore}
+                                {' – '}
+                                {item.homeScore}
+                            </time>
+                        </div>
+                    )}
+            </div>
+        }
+
+        <p className="muted">
+            Playback uses historical recorded plays.
+            Playback timing is simulated and is not
+            the original game's real-time duration.
+        </p>
+    </Panel>;
+}
+
+function Live({ live, auth, go }) {
+    const [tab, setTab] =
+        useState('upcoming');
+
+    // sf-shared-replay-tab
+    useEffect(() => {
+        const params = new URLSearchParams(
+            window.location.search
+        );
+
+        if (params.get('tab') === 'replay') {
+            setTab('replay');
+        }
+    }, []);
+
+
+    const [team, setTeam] =
+        useState('');
+
+    const [date, setDate] =
+        useState('');
+
+    const [selected, setSelected] =
+        useState(null);
+
+    const [activityFilter, setActivityFilter] =
+        useState('all');
+
+    const [visible, setVisible] =
+        useState(12);
+
+    const recent = useDirectoryRequest(
+        '/api/history/recent?limit=12'
+    );
+
+    const providers = useDirectoryRequest(
+        '/api/providers/status'
+    );
+
+    const todayGames = live.games || [];
+
+    const finished = todayGames.filter(
+        finishedScore
+    );
+
+    const inProgress = todayGames.filter(game => {
+        const d = game.data || {};
+
+        return !finishedScore(game) &&
+            /live|in.?progress|playing|inning/i.test(
+                String(
+                    d.statusText ||
+                    d.status ||
+                    ''
+                )
+            );
+    });
+
+    const otherReported = todayGames.filter(game =>
+        !finishedScore(game) &&
+        !inProgress.includes(game)
+    );
+
+    const replayGames =
+        live.replayGames || [];
+
+    const historyGames =
+        recent.data?.data || [];
+
+    const normalize = value =>
+        String(value || '')
+            .toLowerCase()
+            .trim();
+
+    function matchesTeam(value) {
+        return !team.trim() ||
+            normalize(value)
+                .includes(normalize(team));
+    }
+
+    function matchesDate(value) {
+        return !date ||
+            String(value || '').slice(0, 10)
+                === date;
+    }
+
+    const upcoming = (
+        live.events || []
+    ).filter(item => {
+        const d = item.data || {};
+
+        return matchesTeam(d.name) &&
+            matchesDate(
+                d.localDate || d.startAt
+            );
+    });
+
+    const activity = (
+        live.activity || []
+    ).filter(item =>
+        activityFilter === 'all' ||
+        (
+            activityFilter === 'replay'
+                ? item.isReplay
+                : !item.isReplay
+        )
+    );
+
+    function switchTab(value) {
+        setTab(value);
+        setVisible(12);
+        setSelected(null);
+    }
+
+    function openProvider(game, replay = false) {
+        setSelected({
+            kind: replay ? 'replay' : 'provider',
+            entityId: game.entityId,
+            record: game.data || {},
+            title: `${game.data?.awayTeam ||
+                'Away'} vs ${game.data?.homeTeam ||
+                'Home'}`
+        });
+    }
+
+    function openHistory(game) {
+        setSelected({
+            kind: 'game',
+            record: game,
+
+            title: `${nameOr(
+                game.away_team_name,
+                game.away_team_code
+            )} vs ${nameOr(
+                game.home_team_name,
+                game.home_team_code
+            )}`
+        });
+    }
+
+    const gameId = selected?.kind === 'game'
+        ? selected.record?.game_id
+        : null;
+
+    const detail = useDirectoryRequest(
+        gameId
+            ? `/api/history/games/${
+                encodeURIComponent(gameId)
+            }`
+            : null
+    );
+
+    const plays = useDirectoryRequest(
+        gameId
+            ? `/api/history/games/${
+                encodeURIComponent(gameId)
+            }/plays?limit=1000`
+            : null
+    );
+
+    const selectedLiveRecord =
+        selected?.kind === 'provider'
+            ? todayGames.find(
+                game =>
+                    game.entityId === selected.entityId
+            )?.data
+
+            : selected?.kind === 'replay'
+                ? replayGames.find(
+                    game =>
+                        game.entityId === selected.entityId
+                )?.data
+
+                : selected?.kind === 'event'
+                    ? live.events.find(
+                        game =>
+                            game.entityId === selected.entityId
+                    )?.data
+
+                    : null;
+
+    const selectedRecord = selected
+        ? {
+            ...selected.record,
+            ...(selectedLiveRecord || {}),
+            ...(detail.data?.data || {})
+        }
+        : null;
+
+    const scoreProvider =
+        providers.data?.data?.sportstats;
+
+    const eventProvider =
+        providers.data?.data?.ticketmaster;
+
+    return <>
+        <Heading
+            kicker="BASEBALL, EVERY DAY"
+            title="Live & Events"
+            desc="Follow game scores, discover upcoming
+                matchups and relive baseball history."
+        />
+
+        <div className="analytics-tabs">
+            {[
+                ['scores', 'Live scores'],
+                ['upcoming', 'Upcoming'],
+                ['results', 'Results'],
+                ['replay', 'Replay'],
+                ['updates', 'Game updates']
+            ].map(([value, label]) =>
+                <button
+                    key={value}
+                    type="button"
+                    aria-pressed={tab === value}
+                    className={
+                        tab === value
+                            ? 'analytics-tab active'
+                            : 'analytics-tab'
+                    }
+                    onClick={() =>
+                        switchTab(value)
+                    }
+                >
+                    {label}
+                </button>
+            )}
+        </div>
+
+        {tab === 'scores' && <>
+            <Panel title={
+            inProgress.length
+                ? "Games in progress"
+                : "Latest available final scores"
+        }>
+                {inProgress.length
+                    ? <div className="game-search-grid">
+                        {inProgress.map(game =>
+                            <LiveScoreCard
+                                key={game.entityId}
+                                game={game}
+                                onOpen={openProvider}
+                            />
+                        )}
+                    </div>
+
+                    :
+        <div className="sf-final-score-fallback">
+            <p className="muted">
+                {scoreProvider?.error
+                    ? 'Current scores are temporarily unavailable.'
+                    : scoreProvider?.lastSuccess
+                        ? 'No games are currently reported live.'
+                        : 'Checking current game scores.'}
+                {' '}
+                Showing the latest recorded results.
+            </p>
+
+                {recent.loading
+                    ? <Notice>
+                        Loading historical results…
+                    </Notice>
+
+                    : recent.error ||
+                        recent.data?.ready === false
+                        ? <Notice tone="warn">
+                            Historical results are unavailable.
+                        </Notice>
+
+                        : historyGames.length
+                            ? <div className="game-search-grid">
+                                {historyGames.map(game =>
+                                    <GameSearchCard
+                                        key={game.game_id}
+                                        game={game}
+                                        onOpen={openHistory}
+                                    />
+                                )}
+                            </div>
+
+                            : <Notice>
+                                No historical results available.
+                            </Notice>
+                }
+
+                <p className="muted">
+                    {historyGames.length
+                        ? `Historical records through ${
+                            formatGameDate(
+                                historyGames[0].game_date
+                            )
+                        }.`
+                        : 'Explore more historical games.'}
+                </p>
+
+                <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => go('/games')}
+                >
+                    Explore game history
+                </button>
+
+        </div>
+
+                }
+
+                {scoreProvider?.lastSuccess &&
+                    <p className="muted">
+                        Scores last checked:
+                        {' '}
+                        {showDate(
+                            scoreProvider.lastSuccess
+                        )}
+                    </p>
+                }
+            </Panel>
+
+            {otherReported.length > 0 &&
+                <Panel title="Other reported games">
+                    <div className="game-search-grid">
+                        {otherReported.map(game =>
+                            <LiveScoreCard
+                                key={game.entityId}
+                                game={game}
+                                onOpen={openProvider}
+                            />
+                        )}
+                    </div>
+                </Panel>
+            }
+        </>}
+
+        {tab === 'upcoming' &&
+            <Panel
+                title="Upcoming matchups"
+                action={
+                    <Badge>
+                        {fmt(upcoming.length)} games
+                    </Badge>
+                }
+            >
+                <div className="form-grid">
+                    <label>
+                        Team
+
+                        <input
+                            value={team}
+                            placeholder="Filter by team name"
+                            onChange={event => {
+                                setTeam(
+                                    event.target.value
+                                );
+                                setVisible(12);
+                            }}
+                        />
+                    </label>
+
+                    <label>
+                        Game date
+
+                        <input
+                            type="date"
+                            value={date}
+                            onChange={event => {
+                                setDate(
+                                    event.target.value
+                                );
+                                setVisible(12);
+                            }}
+                        />
+                    </label>
+
+                    <div className="wide">
+                        <button
+                            className="secondary-button"
+                            type="button"
+                            onClick={() => {
+                                setTeam('');
+                                setDate('');
+                                setVisible(12);
+                            }}
+                        >
+                            Clear filters
+                        </button>
+                    </div>
+                </div>
+
+                {!live.eventsReady
+                    ? <Notice>
+                        Loading upcoming matchups…
+                    </Notice>
+
+                    : upcoming.length
+                        ? <>
+                            <div className="cards">
+                                {upcoming
+                                    .slice(0, visible)
+                                    .map(item =>
+                                        <EventCard
+                                            key={item.entityId}
+                                            item={item}
+                                            onClick={record =>
+                                                setSelected({
+                                                    kind: 'event',
+                                                    entityId:
+                                                        item.entityId,
+                                                    record,
+                                                    title:
+                                                        record.name ||
+                                                        'Upcoming game'
+                                                })
+                                            }
+                                        />
+                                    )}
+                            </div>
+
+                            {visible < upcoming.length &&
+                                <button
+                                    type="button"
+                                    className="secondary-button live-more"
+                                    onClick={() =>
+                                        setVisible(
+                                            value => value + 12
+                                        )
+                                    }
+                                >
+                                    Show more games
+                                </button>
+                            }
+                        </>
+
+                        : <Notice>
+                            No upcoming matchups match
+                            the selected filters.
+                        </Notice>
+                }
+
+                <p className="muted">
+                    Schedule coverage may be incomplete.
+                    Game dates can change.
+                </p>
+
+                {eventProvider?.lastSuccess &&
+                    <p className="muted">
+                        Schedule last checked:
+                        {' '}
+                        {showDate(
+                            eventProvider.lastSuccess
+                        )}
+                    </p>
+                }
+            </Panel>
+        }
+
+        {tab === 'results' && <>
+            {finished.length > 0 && <Panel title="Recently reported final scores">
+                {finished.length
+                    ? <div className="game-search-grid">
+                        {finished.map(game =>
+                            <LiveScoreCard
+                                key={game.entityId}
+                                game={game}
+                                onOpen={openProvider}
+                            />
+                        )}
+                    </div>
+
+                    : <Notice>
+                        No new final scores are currently available.
+                    </Notice>
+                }
+            </Panel>}
+
+            <Panel title={
+                finished.length
+                    ? "Latest historical results"
+                    : "Latest available final scores"
+            }>
+                {recent.loading
+                    ? <Notice>
+                        Loading historical results…
+                    </Notice>
+
+                    : recent.error ||
+                        recent.data?.ready === false
+                        ? <Notice tone="warn">
+                            Historical results are unavailable.
+                        </Notice>
+
+                        : historyGames.length
+                            ? <div className="game-search-grid">
+                                {historyGames.map(game =>
+                                    <GameSearchCard
+                                        key={game.game_id}
+                                        game={game}
+                                        onOpen={openHistory}
+                                    />
+                                )}
+                            </div>
+
+                            : <Notice>
+                                No historical results available.
+                            </Notice>
+                }
+
+                <p className="muted">
+                    {historyGames.length
+                        ? `Historical records through ${
+                            formatGameDate(
+                                historyGames[0].game_date
+                            )
+                        }.`
+                        : 'Explore more historical games.'}
+                </p>
+
+                <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => go('/games')}
+                >
+                    Explore game history
+                </button>
+            </Panel>
+        </>}
+
+
+        {tab === 'replay' && <>
+            <HistoricalReplay/>
+
+            {replayGames.some(row => row.source !== 'demo') && <Panel
+                title="Shared replay broadcast"
+                action={
+                    <Badge kind="gold">REPLAY</Badge>
+                }
+            >
+                <p className="muted">
+                    Historical games being replayed
+                    through the shared event stream
+                    appear here separately.
+                </p>
+
+                {replayGames.filter(
+                    row => row.source !== 'demo'
+                ).length
+                    ? <div className="game-search-grid">
+                        {replayGames.filter(
+                            row => row.source !== 'demo'
+                        ).map(game =>
+                            <LiveScoreCard
+                                key={game.entityId}
+                                game={game}
+                                replay
+                                onOpen={row =>
+                                    openProvider(row, true)
+                                }
+                            />
+                        )}
+                    </div>
+
+                    : <Notice>
+                        No shared historical game
+                        broadcast is available.
+                    </Notice>
+                }
+            </Panel>}
+        </>}
+
+        {tab === 'updates' &&
+            <LiveScheduleSummary
+                events={live.events || []}
+                historyGames={historyGames}
+            />
+        }
+
+        {tab === 'updates' &&
+            (live.activity || []).length > 0 /* sf-hide-empty-activity */ && (
+<Panel title="Game updates">
+            {live.eventsReady &&
+                live.events.length > 0 &&
+                    <div className="schedule-loaded-summary">
+                        <strong>
+                            Upcoming schedule loaded
+                        </strong>
+
+                        <p>
+                            {fmt(live.events.length)}
+                            {' '}
+                            available matchups
+                        </p>
+
+                        <small>
+                            New observations and subsequent
+                            schedule changes appear below.
+                        </small>
+                    </div>
+            }
+
+            <div className="live-activity-filter">
+                <label>
+                    Show updates
+
+                    <select
+                        value={activityFilter}
+                        onChange={event =>
+                            setActivityFilter(
+                                event.target.value
+                            )
+                        }
+                    >
+                        <option value="all">
+                            All updates
+                        </option>
+
+                        <option value="current">
+                            Current games and schedule
+                        </option>
+
+                        <option value="replay">
+                            Historical replay
+                        </option>
+                    </select>
+                </label>
+            </div>
+
+            {activity.length
+                ? <div
+                    className="live-activity-list"
+                    aria-live="polite"
+                >
+                    {activity.slice(0, 30).map(item =>
+                        <article
+                            className="live-activity-item"
+                            key={item.messageId}
+                        >
+                            <span className={
+                                item.isReplay
+                                    ? 'live-activity-dot replay'
+                                    : item.type === 'score_change' ||
+                                        item.type === 'final_score'
+                                        ? 'live-activity-dot score'
+                                        : 'live-activity-dot'
+                            }/>
+
+                            <div>
+                                <strong>{item.title}</strong>
+
+                                <p>{item.matchup}</p>
+
+                                <small>
+                                    {item.description}
+                                </small>
+                            </div>
+
+                            <time>
+                                {showDate(item.observedAt)}
+                            </time>
+                        </article>
+                    )}
+                </div>
+
+                : <Notice>
+                    No game updates have been
+                    received for this category.
+                </Notice>
+            }
         </Panel>
-        <Panel title="Upcoming matchups" action={<Badge>Scheduled games</Badge>}>
-            {live.events.length ? <div className="cards">{live.events.slice(0,15).map(x => <EventCard key={x.entityId} item={x} onClick={d => setSelected({record:d,kind:'event',title:d.name || 'Upcoming event'})}/>)}</div> : <Notice>No upcoming events loaded yet.</Notice>}
-        </Panel>
-        <Panel title="Game replay" action={<Badge kind="gold">REPLAY</Badge>}>
-            {live.replayGames.length ? <div className="cards">{live.replayGames.map(x => <GameCard key={x.entityId} game={x} type="replay" onClick={d => setSelected({record:d,kind:'replay',title:`${d.awayTeam || 'Away'} vs ${d.homeTeam || 'Home'}`,status:'Recorded game replay'})}/>)}</div> : <Notice>No replay is currently playing.</Notice>}
-        </Panel>
-        <Feedback items={live} historyGames={recent.data?.data || []} auth={auth} onLogin={() => go('/login')}/>
-        {selected && <RecordModal record={selected.record} kind={selected.kind} title={selected.title} status={selected.status || ''} onClose={() => setSelected(null)}/>}
-        <Panel title="Game updates"><div className="activity-list">{live.feed.slice(0,16).map(x => <div className="activity-row" key={x.messageId}>
-            <Badge kind={x.isReplay ? 'gold' : x.kind === 'event' ? 'blue' : 'red'}>{x.kind}{x.isReplay ? ' · replay' : ''}</Badge>
-            <span>{x.data?.name || x.data?.homeTeam || x.data?.description || x.entityId}</span>
-            <small>{showDate(x.observedAt)}</small></div>)}{live.feed.length === 0 && <Notice>No streaming observations yet.</Notice>}</div></Panel>
+        )}
+
+
+
+        {selected &&
+            <RecordModal
+                key={
+                    gameId ||
+                    selected.entityId ||
+                    selected.title
+                }
+
+                record={selectedRecord}
+                title={selected.title}
+                kind={selected.kind}
+
+                status={
+                    selected.kind === 'replay'
+                        ? 'Historical game replay'
+
+                        : selected.kind === 'event' &&
+                            !selectedLiveRecord
+                            ? 'This matchup is no longer in the available schedule.'
+
+                            : ''
+                }
+
+                loading={Boolean(
+                    gameId &&
+                    (detail.loading || plays.loading)
+                )}
+
+                error={
+                    gameId
+                        ? detail.error ||
+                            (detail.data?.detailed === false
+                                ? 'Additional details unavailable'
+                                : '')
+                        : ''
+                }
+
+                plays={
+                    gameId
+                        ? plays.data?.data || []
+                        : []
+                }
+
+                playsUnavailable={
+                    Boolean(gameId && plays.error)
+                }
+
+                possiblyTruncated={
+                    plays.data?.possiblyTruncated
+                }
+
+                onClose={() => setSelected(null)}
+            />
+        }
     </>;
 }
 
@@ -2618,6 +4182,48 @@ function Login({ auth, go }) {
 function App() {
     const [route, go] = useNavigation();
     const auth = useCognitoAuth();
+
+    const profile = useFanProfile(auth);
+
+    const [reviewGame, setReviewGame] =
+        useState(null);
+
+    function openReviewPage() {
+        setReviewGame(null);
+        go('/rate');
+    }
+
+    async function editReview(review) {
+        try {
+            const result = await accountRequest(
+                '/api/history/games/' +
+                    encodeURIComponent(review.entityId)
+            );
+
+            const game = result.data;
+
+            if (!game?.game_id) {
+                throw new Error(
+                    'Game details are unavailable'
+                );
+            }
+
+            setReviewGame(game);
+            go('/rate');
+
+        } catch (error) {
+            window.alert(error.message);
+        }
+    }
+
+    function accountNavigate(path) {
+        if (path === '/rate') {
+            openReviewPage();
+        } else {
+            go(path);
+        }
+    }
+
     const { data: live, connection } = useLiveStream();
     return <div className="site">
         <header className="site-header"><div className="nav-inner">
@@ -2625,7 +4231,13 @@ function App() {
                 <span className="brand-mark" aria-hidden="true">SF</span><span><b>SPORTFRENZY</b><small>MLB EDITION</small></span></a>
             <nav aria-label="Main navigation" className="nav-links">{NAV.map(([path,label]) => <a key={path} href={path} aria-current={route === path ? 'page' : undefined}
                                                                                                   onClick={e => {e.preventDefault();go(path);}}>{label}</a>)}</nav>
-            <div className="header-account">{auth.signedIn ? <a href="/account" onClick={e => {e.preventDefault(); go('/account');}}>My account</a> : <a href="/login" onClick={e => {e.preventDefault(); go('/login');}}>Sign in</a>}</div>
+            <div className="header-account">
+                <FanAccountMenu
+                    auth={auth}
+                    profile={profile}
+                    go={accountNavigate}
+                />
+            </div>
 
         </div></header>
         <main className="content" id="main-content">
@@ -2636,9 +4248,40 @@ function App() {
             {route === '/predictions' && <Predictions live={live}/>}
             {route === '/pipeline' && <Pipeline/>}
             {route === '/login' && <Login auth={auth} go={go}/>}
-            {route === '/account' && <Account auth={auth} go={go}/>}
+
+            {route === '/account' &&
+                <FanProfile
+                    auth={auth}
+                    profile={profile}
+                    go={accountNavigate}
+                />
+            }
+
+            {route === '/rate' &&
+                <FanReviewPage
+                    key={reviewGame?.game_id || 'new'}
+                    auth={auth}
+                    go={accountNavigate}
+                    initialGame={reviewGame}
+                />
+            }
+
+            {route === '/reviews' &&
+                <FanReviews
+                    auth={auth}
+                    go={accountNavigate}
+                    onEdit={editReview}
+                />
+            }
+
             {route === '/auth/callback' && <Notice>{auth.working ? 'Completing secure sign-in…' : 'Finalizing login…'}</Notice>}
-            {!NAV.some(([path]) => path === route) && !['/login','/account','/auth/callback'].includes(route) && <><Heading kicker="404" title="Page not found"/><button onClick={() => go('/')}>Return home</button></>}
+            {!NAV.some(([path]) => path === route) && ![
+    '/login',
+    '/account',
+    '/rate',
+    '/reviews',
+    '/auth/callback'
+].includes(route) && <><Heading kicker="404" title="Page not found"/><button onClick={() => go('/')}>Return home</button></>}
         </main>
         <footer className="site-footer">
             <div><b>SportFrenzy MLB</b></div>

@@ -308,7 +308,124 @@ object ExtendedBatch {
       "duplicate_retro_fielding_candidates" -> dupes(factField, Seq("game_id", "retro_player_id", "fielding_sequence", "field_position")),
       "ambiguous_player_id_map" -> retroCounts.filter(col("id_count") > 1),
       "invalid_ejection_dates" -> factEjections.filter(col("event_date").isNull))
-    submitOutputs(spark, conf, "profiles", silver, gold, quality)
+    val mlb2026 =
+      if (conf.season.forall(_ == 2026) &&
+          baseTeams.filter(col("season") === 2026)
+            .limit(1).count() > 0L) {
+        Some(
+          MlbPlayerStats.load(
+            spark,
+            conf.base,
+            dimPlayer
+          )
+        )
+      } else None
+
+    val unifiedSilver = mlb2026.map { mlb =>
+
+      silver.map {
+        case ("dim_player", _) =>
+          "dim_player" -> mlb.directory
+
+        case ("fact_player_game_batting", df) =>
+          "fact_player_game_batting" ->
+            df.unionByName(
+              mlb.battingGame,
+              allowMissingColumns = true
+            )
+
+        case ("fact_player_game_pitching", df) =>
+          "fact_player_game_pitching" ->
+            df.unionByName(
+              mlb.pitchingGame,
+              allowMissingColumns = true
+            )
+
+        case ("fact_player_game_fielding", df) =>
+          "fact_player_game_fielding" ->
+            df.unionByName(
+              mlb.fieldingGame,
+              allowMissingColumns = true
+            )
+
+        case other => other
+
+      } ++ Seq(
+        "fact_mlb_player_batting_season" ->
+          mlb.battingSeason,
+
+        "fact_mlb_player_pitching_season" ->
+          mlb.pitchingSeason
+      )
+
+    }.getOrElse(silver)
+
+    val unifiedGold = mlb2026.map { mlb =>
+
+      gold.map {
+
+        case ("mv_player_directory", _) =>
+          "mv_player_directory" -> mlb.directory
+
+        case ("mv_player_batting_season", df) =>
+          "mv_player_batting_season" ->
+            df.unionByName(mlb.battingSeason)
+
+        case ("mv_player_pitching_season", df) =>
+          "mv_player_pitching_season" ->
+            df.unionByName(mlb.pitchingSeason)
+
+        case ("mv_player_game_batting", df) =>
+          "mv_player_game_batting" ->
+            df.unionByName(
+              mlb.battingGame.select(
+                df.columns.map(col): _*
+              )
+            )
+
+        case ("mv_player_game_pitching", df) =>
+          "mv_player_game_pitching" ->
+            df.unionByName(
+              mlb.pitchingGame.select(
+                df.columns.map(col): _*
+              )
+            )
+
+        case ("mv_player_game_fielding", df) =>
+          "mv_player_game_fielding" ->
+            df.unionByName(
+              mlb.fieldingGame.select(
+                df.columns.map(col): _*
+              )
+            )
+
+        case other => other
+      }
+
+    }.getOrElse(gold)
+
+    unifiedGold.foreach {
+      case (name, df)
+          if name == "mv_player_batting_season" ||
+             name == "mv_player_pitching_season" =>
+
+        require(
+          dupes(df, Seq("player_id", "season"))
+            .limit(1).count() == 0L,
+          s"Duplicate unified season statistics: $name"
+        )
+
+      case _ =>
+    }
+
+    submitOutputs(
+      spark,
+      conf,
+      "profiles",
+      unifiedSilver,
+      unifiedGold,
+      quality
+    )
   }
 
   private def playFacts(spark: SparkSession, conf: Config, baseGames: DataFrame): Unit = {
@@ -336,11 +453,42 @@ object ExtendedBatch {
       integer("score_h").as("home_score_before"), integer("runs").as("runs_on_play"),
       integer("outs_pre").as("outs_before"),integer("outs_post").as("outs_after"))
     val orderedWindow = Window.partitionBy("game_id").orderBy(col("source_byte_offset"))
-    val factPlay = ready.withColumn("play_ordinal", row_number().over(orderedWindow).cast("long"))
+    val retroFactPlay = ready.withColumn("play_ordinal", row_number().over(orderedWindow).cast("long"))
       .select("season", "game_id", "play_ordinal", "source_byte_offset", "inning",
         "half_inning", "source_event", "batting_team_code", "pitching_team_code",
         "retro_batter_id", "retro_pitcher_id", "away_score_before",
         "home_score_before", "runs_on_play", "outs_before", "outs_after")
+    val mlbPlayData =
+      if (conf.season.forall(_ == 2026) &&
+          baseGames.filter(col("season") === 2026)
+            .limit(1).count() > 0L) {
+
+        Some(
+          MlbOrderedPlays.load(
+            spark,
+            conf.base,
+            baseGames
+          )
+        )
+      } else None
+
+    val factPlay = mlbPlayData.map {
+      case (plays, _) =>
+        retroFactPlay.unionByName(
+          plays,
+          allowMissingColumns = true
+        )
+    }.getOrElse(retroFactPlay)
+
+    mlbPlayData.foreach {
+      case (_, issues) =>
+        write(
+          issues,
+          s"${conf.base}/quality/runs/${conf.runId}/mlb_replay_issues",
+          seasonal = false
+        )
+    }
+
     val playDest = s"${conf.base}/silver/runs/${conf.runId}/fact_play"
     val playCount = write(factPlay, playDest)
     val persisted = spark.read.parquet(playDest)
@@ -405,7 +553,23 @@ object ExtendedBatch {
       val playsGold = Seq("mv_scoring_by_inning", "mv_game_play_summary")
       val modeGold = (if (conf.mode == "plays") Seq.empty else profilesGold) ++
         (if (conf.mode == "profiles") Seq.empty else playsGold)
-      register(spark, conf, modeSilver, modeGold)
+      val mlbSeasonTables =
+        if (conf.mode != "plays" &&
+            conf.season.forall(_ == 2026) &&
+            baseTeams.filter(col("season") === 2026)
+              .limit(1).count() > 0L) {
+          Seq(
+            "fact_mlb_player_batting_season",
+            "fact_mlb_player_pitching_season"
+          )
+        } else Seq.empty
+
+      register(
+        spark,
+        conf,
+        modeSilver ++ mlbSeasonTables,
+        modeGold
+      )
       markReady(spark, conf)
       println(s"EXTENDED BATCH READY: ${conf.base}/gold/runs/${conf.runId}/_EXTENDED_READY")
     } finally spark.stop()

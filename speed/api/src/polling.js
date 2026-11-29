@@ -1,8 +1,13 @@
+import {
+    setImmediate as yieldToEventLoop
+} from 'node:timers/promises';
+
+import { fetchLeagueSchedule } from './mlb-schedule.js';
 import { createUpdate } from './contract.js';
 import { ChangeDetector, chicagoDate, fetchSportstats, fetchTicketmaster } from './providers.js';
 
 export function createPoller({ publish, env = process.env, now = () => new Date(),
-                                 loadTicketmaster = fetchTicketmaster, loadSportstats = fetchSportstats, onChange = () => {} }) {
+                                 loadTicketmaster = fetchLeagueSchedule, loadSportstats = fetchSportstats, onChange = () => {} }) {
     const detector = new ChangeDetector();
     const periods = {
         score: Math.max(1800000, Number(env.SCORE_POLL_MS) || 3600000),
@@ -15,11 +20,41 @@ export function createPoller({ publish, env = process.env, now = () => new Date(
     };
     let day = ''; let used = 0; let scoreBusy = false; let eventBusy = false;
     let timers = [];
-    const emit = async records => {
+    let scheduleInitialized = false;
+
+    const emit = async (
+        records,
+        initialScheduleLoad = false
+    ) => {
         let count = 0;
+        let processed = 0;
+
         for (const record of records) {
-            if (!detector.changed(record)) continue;
-            await publish(createUpdate(record)); count++;
+
+            // Allow HTTP requests, timers and SSE
+            // writes to progress during large polls.
+            processed++;
+
+            if (processed % 50 === 0) {
+                await yieldToEventLoop();
+            }
+            if (!detector.isNew(record)) continue;
+
+            const message = createUpdate(record);
+
+            if (
+                initialScheduleLoad &&
+                record.kind === 'event'
+            ) {
+                message.initialObservation = true;
+            }
+
+            await publish(message);
+
+            // Mark as delivered only after publishing succeeds.
+            detector.remember(record);
+
+            count++;
         }
         return count;
     };
@@ -48,9 +83,17 @@ export function createPoller({ publish, env = process.env, now = () => new Date(
         eventBusy = true;
         status.ticketmaster.lastAttempt = now().toISOString();
         try {
-            const rows = await loadTicketmaster(env.TICKETMASTER_KEYWORD || 'Chicago White Sox', env.TICKETMASTER_API_KEY);
+            const rows = await loadTicketmaster(env.TICKETMASTER_KEYWORD || 'MLB', env.TICKETMASTER_API_KEY);
             status.ticketmaster.count = rows.length;
-            status.ticketmaster.updates = await emit(rows);
+            status.ticketmaster.updates =
+                await emit(
+                    rows,
+                    !scheduleInitialized
+                );
+
+            if (rows.length > 0) {
+                scheduleInitialized = true;
+            }
             status.ticketmaster.lastSuccess = now().toISOString();
             status.ticketmaster.error = null;
             console.log(`Ticketmaster: ${rows.length} events, ${status.ticketmaster.updates} new updates`);

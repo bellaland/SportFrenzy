@@ -6,7 +6,7 @@ export const TOPICS = Object.freeze({
     play: process.env.KAFKA_REPLAY_TOPIC || 'sportfrenzy.retrosheet.replay'
 });
 export const KINDS = new Set(['score', 'event', 'play']);
-export const SOURCES = new Set(['sportstats', 'ticketmaster', 'retrosheet_replay', 'demo']);
+export const SOURCES = new Set(['sportstats', 'ticketmaster', 'retrosheet_replay', 'demo', 'mlb_stats_api']);
 
 function isValidIso(value) {
     return typeof value === 'string' && Number.isFinite(Date.parse(value));

@@ -27,8 +27,8 @@ def forecast(spark, args):
     if any(not x.get('homeTeamCode') or not x.get('awayTeamCode') or not x.get('gameDate')
            for x in request['fixtures']):
         raise ValueError('Fixtures must specify gameDate, homeTeamCode, awayTeamCode')
-    if len(request['fixtures']) > 250:
-        raise ValueError('At most 250 fixtures per batch')
+    if len(request['fixtures']) > 5000:
+        raise ValueError('At most 5000 fixtures per batch')
 
     base = args.hdfs_base.rstrip('/')
     reference = f'{base}/gold/runs/{args.batch_run}/mv_game'
@@ -50,20 +50,74 @@ def forecast(spark, args):
     if candidates.filter(F.col('home_team_code') == F.col('away_team_code')).limit(1).count():
         raise ValueError('Home team cannot equal away team')
 
-    historical = (games.alias('g').join(candidates.alias('f'),
-        (F.col('g.home_team_code') == F.col('f.home_team_code')) &
-        (F.col('g.historical_date') < F.col('f.game_date')), 'inner')
-        .select(F.col('f.event_id'), F.col('g.game_id'), F.col('g.historical_date'),
-                F.col('g.attendance').cast('double').alias('att')))
-    window = Window.partitionBy('event_id').orderBy(F.col('historical_date').desc(), F.col('game_id').desc())
-    latest = historical.withColumn('rn', F.row_number().over(window)).filter(F.col('rn') <= 10)
-    lag = (latest.groupBy('event_id').agg(F.avg('att').alias('home_attendance_last10'),
-                                          F.max('historical_date').alias('latestHistoricalGame'),
-                                          F.count('*').alias('priorHomeGames')))
-    feature_rows = (candidates.join(lag, 'event_id', 'inner')
-                    .filter(F.col('priorHomeGames') >= 10)
-                    .withColumn('month', F.month('game_date').cast('double'))
-                    .withColumn('day_of_week', F.dayofweek('game_date').cast('double')))
+    latest_date = games.agg(
+        F.max('historical_date').alias('d')
+    ).first()['d']
+
+    if latest_date is None:
+        raise ValueError(
+            'No valid historical attendance observations'
+        )
+
+    earliest_fixture = candidates.agg(
+        F.min('game_date').alias('d')
+    ).first()['d']
+
+    if earliest_fixture <= latest_date:
+        raise ValueError(
+            'League-wide forecast requires fixtures '
+            'after the historical attendance cutoff'
+        )
+
+    # All future fixtures share the latest available
+    # historical attendance state for each home team.
+    window = Window.partitionBy(
+        'home_team_code'
+    ).orderBy(
+        F.col('historical_date').desc(),
+        F.col('game_id').desc()
+    )
+
+    latest = (
+        games.withColumn(
+            'rn',
+            F.row_number().over(window)
+        )
+        .filter(F.col('rn') <= 10)
+    )
+
+    lag = latest.groupBy(
+        'home_team_code'
+    ).agg(
+        F.avg(
+            F.col('attendance').cast('double')
+        ).alias('home_attendance_last10'),
+
+        F.max('historical_date')
+         .alias('latestHistoricalGame'),
+
+        F.count('*')
+         .alias('priorHomeGames')
+    )
+
+    feature_rows = (
+        candidates.join(
+            lag,
+            'home_team_code',
+            'inner'
+        )
+        .filter(
+            F.col('priorHomeGames') >= 10
+        )
+        .withColumn(
+            'month',
+            F.month('game_date').cast('double')
+        )
+        .withColumn(
+            'day_of_week',
+            F.dayofweek('game_date').cast('double')
+        )
+    )
 
     featurizer = PipelineModel.load(f'{model}/features')
     regressor = GBTRegressionModel.load(f'{model}/gradient_boosted_trees')
@@ -82,14 +136,40 @@ def forecast(spark, args):
     outcomes = [row.asDict() for row in results]
     completed = []
     skipped = []
+
+    win_cache = {}
+
+    latest_outcome_date = max(
+        (str(row['game_date']) for row in outcomes),
+        default=''
+    )
     for fixture in request['fixtures']:
         event_id = str(fixture['eventId'])
         row = by_id.get(event_id)
         if row is None or row['prediction'] is None or row['prediction'] <= 0:
             skipped.append({'eventId': event_id, 'reason': 'Fewer than 10 eligible previous home games or invalid model output'})
             continue
-        win_chances = estimate_win_chances(outcomes, fixture['gameDate'],
-                                           fixture['homeTeamCode'], fixture['awayTeamCode'])
+        cutoff_key = (
+            'after_history'
+            if fixture['gameDate'] > latest_outcome_date
+            else fixture['gameDate']
+        )
+
+        win_key = (
+            cutoff_key,
+            fixture['homeTeamCode'],
+            fixture['awayTeamCode']
+        )
+
+        if win_key not in win_cache:
+            win_cache[win_key] = estimate_win_chances(
+                outcomes,
+                fixture['gameDate'],
+                fixture['homeTeamCode'],
+                fixture['awayTeamCode']
+            )
+
+        win_chances = win_cache[win_key]
         item = {
             'eventId': event_id,
             'eventName': fixture.get('eventName'),
@@ -99,7 +179,7 @@ def forecast(spark, args):
             'homeTeam': fixture.get('homeTeam'),
             'awayTeam': fixture.get('awayTeam'),
             'venue': fixture.get('venue'),
-            'source': 'ticketmaster_fixture_spark_gold_features',
+            'source': 'mlb_fixture_spark_gold_features',
             'model': 'gradient_boosted_trees',
             'predictedAttendance': int(round(row['prediction'])),
             'prior10HomeAttendance': round(row['home_attendance_last10'], 1),
@@ -135,7 +215,18 @@ def main():
         result = forecast(spark, args)
         output = Path(args.out).expanduser()
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps(result, indent=2) + '\n')
+        if not result['predictions']:
+            raise RuntimeError(
+                'No valid forecasts; existing export preserved'
+            )
+
+        temp = output.with_suffix('.json.tmp')
+
+        temp.write_text(
+            json.dumps(result, indent=2) + '\n'
+        )
+
+        temp.replace(output)
         print('REAL MODEL PREDICTIONS:', len(result['predictions']), 'SKIPPED:', len(result['skipped']))
         print('SAVED:', output)
     finally:

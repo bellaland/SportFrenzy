@@ -58,6 +58,26 @@ async function completeCallback() {
     return session;
 }
 
+
+function displayProfile(token) {
+    try {
+        const encoded = token.split('.')[1]
+            .replace(/-/g, '+')
+            .replace(/_/g, '/');
+
+        const bytes = Uint8Array.from(
+            atob(encoded),
+            c => c.charCodeAt(0)
+        );
+
+        return JSON.parse(
+            new TextDecoder().decode(bytes)
+        );
+    } catch {
+        return null;
+    }
+}
+
 export function useCognitoAuth() {
     const [session, setSession] = useState(saved);
     const [error, setError] = useState('');
@@ -87,5 +107,8 @@ export function useCognitoAuth() {
     }
     return { configured: isAuthConfigured, signedIn: Boolean(validSession(session)),
         token: validSession(session) ? session.accessToken : null,
+        identity: validSession(session)
+            ? displayProfile(session.idToken)
+            : null,
         working, error, login: beginCognitoLogin, logout };
 }
