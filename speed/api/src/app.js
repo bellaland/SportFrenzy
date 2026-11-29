@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { buildHistoricalReplay }
+    from './historical-replay.js';
 import {
     canonicalPlayer,
     canonicalTeamById,
@@ -9,7 +11,12 @@ import { historicalGame, historicalView, historicalGamesOnDate, historicalLeader
 import { catalogStatus, overviewCatalog, modelMetrics, searchCatalog, recentCatalogGames, forecastCatalog, knownHistoricalGame, playerDisplayName,
     searchHistoricalGames, historicalGameSummary
 } from './catalog.js';
-import { localFeedbackEnabled, feedbackSummary, submitFeedback } from './feedback.js';
+import {
+    localFeedbackEnabled,
+    feedbackSummary,
+    submitFeedback,
+    personalFeedback
+} from './feedback.js';
 import { authConfiguration, requireUser } from './auth.js';
 
 
@@ -108,6 +115,41 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                 const n = Number.isInteger(raw) ? Math.min(250, Math.max(1, raw)) : 50;
                 return send(200, { data: store.feed.slice(-n).reverse() });
             }
+
+            if (
+                req.method === 'GET' &&
+                path === '/api/live/snapshot'
+            ) {
+                return send(200, {
+                    ...store.snapshot(),
+                    updatedAt: new Date().toISOString(),
+                    providers: getProviderStatus()
+                });
+            }
+
+            if (
+                req.method === 'GET' &&
+                path === '/api/live/activity'
+            ) {
+                const limit = Math.min(
+                    100,
+                    Math.max(
+                        1,
+                        Math.floor(
+                            Number(
+                                base.searchParams.get('limit')
+                            ) || 30
+                        )
+                    )
+                );
+
+                return send(200, {
+                    data: store.activity
+                        .slice(-limit)
+                        .reverse()
+                });
+            }
+
             if (req.method === 'GET' && path === '/api/stream') {
                 res.writeHead(200, {
                     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -115,7 +157,9 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                     'X-Accel-Buffering': 'no'
                 });
                 const detach = store.attach(res);
-                const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, 20000);
+                const heartbeat = setInterval(() => {
+                    store.sendSnapshot(res);
+                }, 20000);
                 req.on('close', () => { clearInterval(heartbeat); detach(); });
                 return;
             }
@@ -225,6 +269,79 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                     kafka: { configured: Boolean(process.env.KAFKA_BROKERS), note: 'Configuration is not proof of active consumers or persisted HBase speed tables' }
                 });
             }
+
+            if (
+                req.method === 'GET' &&
+                path === '/api/feedback/me'
+            ) {
+                const user = await requireUser(req);
+
+                const entityId =
+                    base.searchParams.get('entityId') || '';
+
+                if (
+                    entityId &&
+                    !/^[A-Za-z0-9:._|\-]{3,256}$/.test(entityId)
+                ) {
+                    return send(400, {
+                        error: 'Invalid game identifier'
+                    });
+                }
+
+                const reviews = personalFeedback(
+                    user,
+                    entityId
+                ).map(row => {
+                    const game = historicalGameSummary(
+                        row.entityId
+                    );
+
+                    const liveRecord = store.games.get(
+                        row.entityId
+                    )?.data;
+
+                    let gameName = null;
+                    let gameDate = null;
+
+                    if (game) {
+                        const away =
+                            game.away_team_name ||
+                            game.away_team_code;
+
+                        const home =
+                            game.home_team_name ||
+                            game.home_team_code;
+
+                        gameName = `${away} vs ${home}`;
+
+                        gameDate = game.game_date;
+                    } else if (liveRecord) {
+                        gameName =
+                            `${liveRecord.awayTeam || 'Away'} vs ` +
+                            `${liveRecord.homeTeam || 'Home'}`;
+
+                        gameDate =
+                            liveRecord.queryDate ||
+                            liveRecord.startAt?.slice(0, 10) ||
+                            null;
+                    }
+
+                    return {
+                        ...row,
+                        gameName,
+                        gameDate,
+                        summary: feedbackSummary(
+                            row.entityId
+                        )
+                    };
+                });
+
+                return send(200, {
+                    data: reviews,
+                    total: reviews.length
+                });
+            }
+
             if (req.method === 'GET' && path === '/api/feedback/summary') {
                 return send(200, { enabled: localFeedbackEnabled(), ...feedbackSummary(base.searchParams.get('entityId') || '') });
             }
@@ -241,11 +358,110 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                 }
                 let value;
                 try { value = JSON.parse(raw); } catch { return send(400, { error: 'Invalid JSON' }); }
-                const allowed = [...store.games, ...store.replayGames, ...store.events]
-                    .some(([id]) => id === value?.entityId) || knownHistoricalGame(value?.entityId);
+                const historical = historicalGameSummary(
+                    value?.entityId
+                );
+
+                const liveGame = store.games.get(
+                    value?.entityId
+                )?.data;
+
+                const historicalFinished =
+                    historical &&
+                    historical.completed_result !== false &&
+                    historical.home_runs != null &&
+                    historical.away_runs != null;
+
+                const liveFinished =
+                    liveGame &&
+                    liveGame.completed === true &&
+                    liveGame.homeScore != null &&
+                    liveGame.awayScore != null;
+
+                const allowed = Boolean(
+                    historicalFinished ||
+                    liveFinished
+                );
                 if (!allowed) return send(404, { error: 'Choose a game from the available list' });
                 return send(201, submitFeedback(value, user));
             }
+
+            // Read-only replay data.
+            // Playback sessions are controlled independently
+            // inside each user's browser.
+            const historicalReplayRoute = path.match(
+                /^\/api\/history\/games\/([^/]+)\/replay$/
+            );
+
+            if (
+                req.method === 'GET' &&
+                historicalReplayRoute
+            ) {
+                const id = decodeURIComponent(
+                    historicalReplayRoute[1]
+                );
+
+                if (!/^[A-Za-z0-9_]{5,80}$/.test(id)) {
+                    return send(400, {
+                        error: 'Invalid game ID'
+                    });
+                }
+
+                const summary =
+                    historicalGameSummary(id);
+
+                const [detail, playRows] =
+                    await Promise.allSettled([
+                        historicalGame(id),
+                        historicalPlays(id, 1000)
+                    ]);
+
+                const game = {
+                    ...(summary || {}),
+
+                    ...(detail.status === 'fulfilled'
+                        ? detail.value || {}
+                        : {})
+                };
+
+                if (!game.game_id) {
+                    return send(
+                        detail.status === 'rejected'
+                            ? 503
+                            : 404,
+                        {
+                            error:
+                                'Historical game information unavailable'
+                        }
+                    );
+                }
+
+                if (playRows.status === 'rejected') {
+                    return send(503, {
+                        error:
+                            'Historical play-by-play is temporarily unavailable'
+                    });
+                }
+
+                const plays = playRows.value;
+
+                const result = buildHistoricalReplay(
+                    game,
+                    plays,
+                    {
+                        possiblyTruncated:
+                            plays.length >= 1000,
+
+                        resolvePlayer: id =>
+                            canonicalPlayer(id)?.name ||
+                            playerDisplayName(id) ||
+                            null
+                    }
+                );
+
+                return send(200, result);
+            }
+
             const playRoute = path.match(/^\/api\/history\/games\/([^/]+)\/plays$/);
             if (req.method === 'GET' && playRoute) {
                 const gameId = decodeURIComponent(playRoute[1]);

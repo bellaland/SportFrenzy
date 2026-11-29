@@ -29,17 +29,48 @@ def main():
     try:
         games = (spark.read.parquet(f"{args.hdfs_base.rstrip('/')}/gold/runs/{args.batch_run}/mv_game")
                  .select('game_id', 'game_date', 'season', 'home_team_code', 'away_team_code', 'attendance')
-                 .filter((F.col('attendance') > 0) & (F.col('season') >= 2000) & (F.col('season') <= 2025)))
+                 .filter((F.col('attendance') > 0) & (F.col('season') >= 2000) & (F.col('season') <= 2026)))
         prior = Window.partitionBy('home_team_code').orderBy('game_date', 'game_id').rowsBetween(-10, -1)
-        games = (games.withColumn('home_attendance_last10', F.avg('attendance').over(prior))
+        daily_prior = (
+            games.withColumn(
+                'home_attendance_last10',
+                F.avg('attendance').over(prior)
+            )
+            .withColumn(
+                'prior_home_games',
+                F.count('attendance').over(prior)
+            )
+            .withColumn(
+                '__day_rank',
+                F.row_number().over(
+                    Window.partitionBy(
+                        'home_team_code', 'game_date'
+                    ).orderBy('game_id')
+                )
+            )
+            .filter(F.col('__day_rank') == 1)
+            .select(
+                'home_team_code',
+                'game_date',
+                'home_attendance_last10',
+                'prior_home_games'
+            )
+        )
+
+        games = (games.join(
+                     daily_prior,
+                     ['home_team_code', 'game_date'],
+                     'inner'
+                 )
+                 .filter(F.col('prior_home_games') >= 10)
                  .withColumn('month', F.month('game_date').cast('double'))
                  .withColumn('day_of_week', F.dayofweek('game_date').cast('double'))
                  .withColumn('year', F.year('game_date'))
                  .filter(F.col('home_attendance_last10').isNotNull())
                  .fillna({'home_team_code': 'UNKNOWN', 'away_team_code': 'UNKNOWN'}))
-        train = games.filter(F.col('year') <= 2022).cache()
-        valid = games.filter((F.col('year') >= 2023) & (F.col('year') <= 2024)).cache()
-        test = games.filter(F.col('year') == 2025).cache()
+        train = games.filter(F.col('year') <= 2023).cache()
+        valid = games.filter((F.col('year') >= 2024) & (F.col('year') <= 2025)).cache()
+        test = games.filter(F.col('year') == 2026).cache()
         counts = [train.count(), valid.count(), test.count()]
         if min(counts) < 100:
             raise RuntimeError(f'Insufficient chronologically split rows: {counts}')
@@ -69,16 +100,52 @@ def main():
             valid_metrics = evaluate(model.transform(va), name)
             test_metrics = evaluate(model.transform(te), name)
             results.append({**test_metrics, 'validation': valid_metrics})
-            model.write().overwrite().save(f'{args.model_path.rstrip("/")}/{name}')
-            saved[name] = f'{args.model_path.rstrip("/")}/{name}'
-        featurizer.write().overwrite().save(f'{args.model_path.rstrip("/")}/features')
+            evaluation_path = (
+                f'{args.model_path.rstrip("/")}/evaluation/{name}'
+            )
+            model.write().save(evaluation_path)
+            saved[name] = evaluation_path
+
+        featurizer.write().save(
+            f'{args.model_path.rstrip("/")}/evaluation/features'
+        )
+
+        # Preserve held-out evaluation metrics.
+        # Refit deployment models using all eligible
+        # historical observations through 2026.
+        full = games.cache()
+        full_count = full.count()
+
+        deployment_features = Pipeline(stages=stages).fit(full)
+        deployment_rows = deployment_features.transform(full).cache()
+
+        deployment_paths = {}
+
+        deployment_features.write().save(
+            f'{args.model_path.rstrip("/")}/features'
+        )
+
+        for name, algorithm in models.items():
+            deployed_model = algorithm.fit(deployment_rows)
+            destination = f'{args.model_path.rstrip("/")}/{name}'
+            deployed_model.write().save(destination)
+            deployment_paths[name] = destination
+
+        print('DEPLOYMENT TRAINING ROWS:', full_count)
         report = {
-            'task': 'pregame_attendance_regression', 'status': 'evaluated_not_served',
+            'task': 'pregame_attendance_regression', 'status': 'evaluated_and_refitted',
             'source': f'{args.hdfs_base}/gold/runs/{args.batch_run}/mv_game',
-            'split': { 'train': '2000-2022', 'validation': '2023-2024', 'test': '2025' },
+            'split': { 'train': '2000-2023', 'validation': '2024-2025', 'test': '2026' },
             'counts': { 'train': counts[0], 'validation': counts[1], 'test': counts[2] },
             'featureNote': 'Pregame seasonality, team identity and strictly previous home attendance. No ticket sales.',
-            'models': results, 'modelPaths': saved
+            'models': results,
+            'evaluationModelPaths': saved,
+            'modelPaths': deployment_paths,
+            'deploymentRefit': {
+                'period': '2000-2026',
+                'rows': full_count,
+                'model': 'gradient_boosted_trees'
+            }
         }
         out = Path(args.out).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)

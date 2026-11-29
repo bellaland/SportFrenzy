@@ -81,8 +81,21 @@ test('signed-in fan can write loopback feedback; caller cannot spoof account ide
         ? { ok: true, json: async () => ({keys:[jwk]}) }
         : originalFetch(url, opts);
     const store = new FeedStore();
-    store.ingest(createUpdate({ kind: 'score', source: 'demo', entityId: 'demo:test', isReplay: true,
-        data: {homeTeam:'Home',awayTeam:'Away',homeScore:1,awayScore:0} }));
+    store.ingest(createUpdate({
+        kind: 'score',
+        source: 'sportstats',
+        entityId: 'demo:test',
+        isReplay: false,
+        data: {
+            homeTeam: 'Home',
+            awayTeam: 'Away',
+            homeScore: 1,
+            awayScore: 0,
+            status: 'finished',
+            statusText: 'Finished',
+            completed: true
+        }
+    }));
     const { server } = createApp({store});
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
@@ -97,6 +110,69 @@ test('signed-in fan can write loopback feedback; caller cannot spoof account ide
         assert.match(saved.userKey, /^[0-9a-f]{64}$/);
         assert.notEqual(saved.userKey, 'attacker-chosen-id');
         assert.equal(Object.hasOwn(saved, 'sessionId'), false);
+
+        // Guests cannot retrieve personal reviews.
+        const anonymous = await fetch(
+            `${host}/api/feedback/me`
+        );
+
+        assert.equal(anonymous.status, 401);
+
+        // Authenticated users can retrieve
+        // their own submitted review.
+        const personal = await fetch(
+            `${host}/api/feedback/me`,
+            {
+                headers: {
+                    Authorization: `Bearer ${token}`
+                }
+            }
+        );
+
+        assert.equal(personal.status, 200);
+
+        const reviews = await personal.json();
+
+        assert.equal(reviews.data.length, 1);
+        assert.equal(reviews.data[0].rating, 5);
+        assert.equal(reviews.data[0].comment, 'Go team!');
+        assert.equal(reviews.data[0].entityId, 'demo:test');
+
+        assert.equal(
+            Object.hasOwn(reviews.data[0], 'userKey'),
+            false
+        );
+
+        // Upcoming events must not accept reviews.
+        store.ingest(createUpdate({
+            kind: 'event',
+            source: 'ticketmaster',
+            entityId: 'demo:upcoming',
+            data: {
+                eventId: 'demo:upcoming',
+                name: 'Away vs Home',
+                status: 'scheduled'
+            }
+        }));
+
+        const future = await fetch(
+            `${host}/api/feedback`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    entityId: 'demo:upcoming',
+                    rating: 5,
+                    comment: 'Not played yet'
+                })
+            }
+        );
+
+        assert.equal(future.status, 404);
+
     } finally {
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));

@@ -5,6 +5,7 @@
 *.pem
 *.key
 .aws/
+config/cluster.env
 
 # Dependencies
 node_modules/
@@ -33,6 +34,7 @@ data/processed/
 .bloop/
 .bsp/
 .vscode/
+logs/
 
 # Backup files
 *.before-*
@@ -40,12 +42,8 @@ data/processed/
 *.orig
 *.rej
 
-# Environment and credentials
-.env
-.env.*
-!.env.example
-*.pem
-*.key
+# Private feedback
+speed/api/data/
 
 # API response snapshots
 /mlb-matches.json
@@ -53,18 +51,37 @@ data/processed/
 /ticketmaster-history.json
 /ticketmaster.json
 
-# Generated files
-node_modules/
-target/
-dist/
-__pycache__/
+
+
+
+
+# Local credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Raw and generated datasets
+data/
+speed/api/data/
+speed/api/catalog/*.ndjson
+speed/api/catalog/overview.json
+speed/api/catalog/forecast_*.json
+
+# Build and runtime artifacts
+**/target/
+**/node_modules/
+**/__pycache__/
+*.pyc
+*.log
+*.bak
+logs/
 .venv/
 .DS_Store
 
-
-# Private user feedback
-speed/api/data/
-
-# Local cluster configuration
-config/cluster.env
-
+# Generated serving catalogs and backups
+/speed/api/catalog/*.ndjson
+/speed/api/catalog/*.json
+/speed/api/catalog_*/
+/speed/api/catalog_backup*/

@@ -3,12 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": {"node": ">=20"},
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/server.js",
     "poll": "node src/poll.js",
     "replay": "node src/replay.js",
     "test": "node --test test/*.test.js"
   },
-  "dependencies": {"kafkajs": "^2.2.4"}
+  "dependencies": {
+    "aws-msk-iam-sasl-signer-js": "^1.0.3",
+    "kafkajs": "^2.2.4"
+  }
 }

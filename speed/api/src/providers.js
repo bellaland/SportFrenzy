@@ -102,6 +102,10 @@ export function isUpcomingMatchup(record, now = new Date()) {
 
 function matchupIdentity(record) {
     const d = record.data || record;
+
+    if (d.mlbGameId != null) {
+        return `mlb:${d.mlbGameId}`;
+    }
     const name = String(d.name || '')
         .toLowerCase()
         .replace(/\s(?:vs\.?|v\.?)\s/g, ' vs ')
@@ -192,12 +196,43 @@ export function normalizeSportstats(payload, leagueCode = '') {
 
 export class ChangeDetector {
     constructor(maxEntries = 30000) { this.seen = new Map(); this.maxEntries = maxEntries; }
+    identity(sourceRecord) {
+        return {
+            signature: stableHash({
+                data: sourceRecord.data,
+                updated: sourceRecord.sourceUpdatedAt
+            }),
+            key: `${sourceRecord.source}|${sourceRecord.entityId}`
+        };
+    }
+
+    isNew(sourceRecord) {
+        const { key, signature } =
+            this.identity(sourceRecord);
+
+        return this.seen.get(key) !== signature;
+    }
+
+    remember(sourceRecord) {
+        const { key, signature } =
+            this.identity(sourceRecord);
+
+        this.seen.delete(key);
+        this.seen.set(key, signature);
+
+        if (this.seen.size > this.maxEntries) {
+            this.seen.delete(
+                this.seen.keys().next().value
+            );
+        }
+    }
+
     changed(sourceRecord) {
-        const signature = stableHash({ data: sourceRecord.data, updated: sourceRecord.sourceUpdatedAt });
-        const key = `${sourceRecord.source}|${sourceRecord.entityId}`;
-        if (this.seen.get(key) === signature) return false;
-        this.seen.delete(key); this.seen.set(key, signature);
-        if (this.seen.size > this.maxEntries) this.seen.delete(this.seen.keys().next().value);
+        if (!this.isNew(sourceRecord)) {
+            return false;
+        }
+
+        this.remember(sourceRecord);
         return true;
     }
 }
