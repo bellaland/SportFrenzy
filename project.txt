@@ -1,0 +1,2 @@
+application url: https://d29wzh2bx7g80.cloudfront.net/
+github repository: https://github.com/bellaland/SportFrenzy

@@ -1,6 +1,7 @@
 # MPCS 53014 Big Data Architecture Final Project: SportFrenzy
-SportFrenzy is a big data application for sport enthusiasts, coaches, players, sport analysts to
-get real-time sport event information, game results, game outcome prediction and user feedback.
+SportFrenzy is a big data application for sport enthusiasts, coaches, players, sport analysts to get live sport event information, explore historical game results, analyze teams & players performance, predict upcoming game winning rate and attendance amount and share user feedback.
+
+User can access the web application via https://d29wzh2bx7g80.cloudfront.net/, related code and demo videos can be accessed via https://github.com/bellaland/SportFrenzy. 
 
 SportFrenzy uses Lambda architecture to provide real-time sports information. In the Batch layer, we use HDFS. In the Serving layer, we use HBase. In the Speed layer, we use Kafka and Spark. Keep separate batch snapshots and incremental speed views, reconcile them using watermarks. Use AWS for web components like React static assets served from S3 CloudFront, API Gateway and Lambda to access HBase through private networking, and cluster to run Kafka, Spark, Hive, HDFS and HBase. Cluster handles expensive data processing. Web layer handles user requests using S3, CloudFront, API Gateway, Lambda and React for user facing queries and visualization. ML prediction uses Spark MLlib to predict outcomes and evaluate predictions.
 
@@ -76,6 +77,7 @@ Thirdly, build gold tables.
 
 2. Build serving layer by creating pre-computed tables. 
 
+3. Build speed layer using Kafka and 
 ## Webpage
 1. Games: schedules, scores, inning summaries, source freshness
 2. Events: upcoming events, venues, tickets
