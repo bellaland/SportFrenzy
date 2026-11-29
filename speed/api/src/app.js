@@ -357,8 +357,10 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
 
                 const user = await requireUser(req);
                 const remote = req.socket.remoteAddress || '';
-                if (!feedbackEnabled() || (!distributedFeedbackEnabled() && !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)))
-                    return send(403, { error: 'Authenticated feedback prototype only runs on loopback. Configure persistent storage for deployment.' });
+                if (!feedbackEnabled())
+                    return send(503, { error: 'Game reviews are temporarily unavailable. Please try again later.' });
+                if (!distributedFeedbackEnabled() && !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote))
+                    return send(403, { error: 'Game reviews are unavailable from this connection.' });
                 let raw = '';
                 for await (const chunk of req) {
                     raw += chunk.toString('utf8');

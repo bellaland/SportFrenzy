@@ -191,3 +191,52 @@ bash scripts/verify_extended_batch.sh extended_all_001
 hdfs dfs -cat \
   "$HDFS_BASE/gold/runs/extended_all_001/_EXTENDED_READY"
 ```
+## Final deployment status
+
+SportFrenzy is deployed using AWS S3, CloudFront,
+API Gateway, Lambda and Cognito, with an EMR-hosted
+distributed data pipeline.
+
+Website:
+https://d29wzh2bx7g80.cloudfront.net
+
+### Implemented
+
+- Historical MLB analytics covering 1897–2026.
+- HDFS Bronze, Silver and Gold batch processing.
+- HBase historical and persistent speed views.
+- Kafka ingestion and Spark Structured Streaming.
+- Checkpoint-based streaming recovery.
+- Revision-based persistent event reconciliation.
+- Cluster-hosted MLB schedule polling.
+- Supervised provider process restart.
+- Spark MLlib attendance forecasting.
+- Historical-form winning probability estimation.
+- Historical play-by-play replay.
+- Cognito authentication.
+- Browser-local game reviews and comments.
+
+### Deployment limitations
+
+- Real user reviews are stored on the current browser,
+  not in shared cloud storage.
+- Distributed feedback processing is implemented but
+  production activation requires secure storage.
+- Ticketmaster and SportStats continuous polling
+  require approved API credential configuration.
+- Attendance forecasts are precomputed model outputs.
+- Winning probabilities are statistical estimates.
+- Automatic Spark process restart and complete
+  cluster-reboot recovery are not yet verified.
+- The deployment depends on course-managed infrastructure.
+
+### Production verification
+
+Run:
+
+    python3 tests/production_smoke.py
+
+The script checks authentication configuration,
+historical data, persistent events, predictions,
+team/player directories and historical replay data.
+

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
 
 let keyCache = { url: '', expireAt: 0, keys: [] };
@@ -60,7 +61,20 @@ export async function verifyAccessToken(token, env = process.env) {
     return { sub: payload.sub, scope: payload.scope || '', username: payload.username || 'Fan', exp: payload.exp };
 }
 
+const gatewayIdentity = new AsyncLocalStorage();
+export function runWithGatewayIdentity(claims, callback) {
+    return gatewayIdentity.run(claims || null, callback);
+}
 export async function requireUser(req, env = process.env) {
+    if (env.TRUST_GATEWAY_IDENTITY === 'true') {
+        const c = gatewayIdentity.getStore();
+        const cfg = authConfiguration(env);
+        if (!cfg.enabled || !c || c.token_use !== 'access' ||
+            c.iss !== `https://cognito-idp.${cfg.region}.amazonaws.com/${cfg.pool}` ||
+            c.client_id !== cfg.clientId || !c.sub || Number(c.exp) <= Date.now()/1000 ||
+            !Number.isFinite(Number(c.exp))) throw fail(401, 'Sign in to continue');
+        return { sub: c.sub, scope: c.scope || '', username: c.username || 'Fan', exp: Number(c.exp) };
+    }
     const bearer = req.headers.authorization;
     if (!bearer || !/^Bearer\s+[^\s]+$/i.test(bearer)) throw fail(401, 'Sign in to continue');
     return verifyAccessToken(bearer.replace(/^Bearer\s+/i, ''), env);

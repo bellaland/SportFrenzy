@@ -85,3 +85,11 @@ logs/
 /speed/api/catalog/*.json
 /speed/api/catalog_*/
 /speed/api/catalog_backup*/
+
+# Autonomous deployment runtime
+/runtime/
+/run/
+*.tar.gz
+feedback.keys
+config/provider.env
+config/provider.env.*

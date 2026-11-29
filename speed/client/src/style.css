@@ -2411,3 +2411,63 @@ label:first-child {
     font-size: 1rem;
     margin: 12px 0 18px;
 }
+
+
+/* Responsive prediction card layout */
+.forecast-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 22px;
+    align-items: stretch;
+}
+
+.forecast-matchup {
+    min-width: 0;
+    padding: 24px;
+    display: grid;
+    grid-template-rows: auto 76px auto auto 1fr auto;
+    align-content: start;
+}
+
+.forecast-matchup h2 {
+    font-size: clamp(18px, 1.5vw, 23px);
+    line-height: 1.35;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.forecast-result {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 8px;
+    min-height: 100px;
+}
+
+.forecast-result strong {
+    font-size: clamp(26px, 2.5vw, 34px);
+}
+
+.forecast-matchup .muted {
+    line-height: 1.5;
+}
+
+.forecast-grid:has(> :only-child) {
+    grid-template-columns: minmax(0, 520px);
+}
+
+@media (max-width: 1100px) {
+    .forecast-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 680px) {
+    .forecast-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .forecast-matchup {
+        grid-template-rows: auto auto auto auto 1fr auto;
+        padding: 20px;
+    }
+}
