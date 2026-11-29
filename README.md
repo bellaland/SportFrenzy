@@ -1,244 +1,434 @@
-# MPCS 53014 Big Data Architecture Final Project: SportFrenzy
-SportFrenzy is a big data application for sport enthusiasts, coaches, players, sport analysts to get live sport event information, explore historical game results, analyze teams & players performance, predict upcoming game winning rate and attendance amount and share user feedback.
+# MPCS 53014 Big Data Architecture Final Project: SportFrenzy 
+SportFrenzy is a big data application to provide sports analystics and real-time information for MLB baseball enthusiasts, coaches, players, and sport analysts. It integerates historical MLB game results, team and player statistics, upcoming events, live observations, historical play-by-play replay, attendance forecasts, estimated winning probabilities, and user feedback into the big data web application.
 
-User can access the web application via https://d29wzh2bx7g80.cloudfront.net/, related code and demo videos can be accessed via https://github.com/bellaland/SportFrenzy. 
+The application uses the Lambda architecture and big data techniques from raw data ingestion and distributed batch computation to query optimized serving, incremental streaming, machine learning, and cloud deployment.
 
-SportFrenzy uses Lambda architecture to provide real-time sports information. In the Batch layer, we use HDFS. In the Serving layer, we use HBase. In the Speed layer, we use Kafka and Spark. Keep separate batch snapshots and incremental speed views, reconcile them using watermarks. Use AWS for web components like React static assets served from S3 CloudFront, API Gateway and Lambda to access HBase through private networking, and cluster to run Kafka, Spark, Hive, HDFS and HBase. Cluster handles expensive data processing. Web layer handles user requests using S3, CloudFront, API Gateway, Lambda and React for user facing queries and visualization. ML prediction uses Spark MLlib to predict outcomes and evaluate predictions.
+SportFrenzy contains 226,221 games from 1897 to 2026, 24,270 player profiles, and 30 teams. The volumes of source data and processed data are listed as below.
 
-| Layer | Implementation | Function |
-| ----- | -------------- | -------- |
-| Batch | HDFS, Spark SQL, Hive | Process historical statistics, game logs, attendance, ML features |
-| Serving | HBase, REST backend, Node.js | Combine precomputed and current views for fast queries |
-| Speed | Kafka, Spark streaming | Process new game scores, status changes, event observations |
+| Data | Volume |
+|---|---:|
+| Historical game (1897–2026) | 228,690 games |
+| Batch and HBase snapshot game count | 226,221 games |
+| MLB teams | 30 |
+| MLB players | 24,531 players |
+| Batch and HBase snapshot player count | 24,270 players |
+| Upcoming matchup prediction | 2,430 matchups |
+| Historical data source | 14 CSVs (9 Retrosheet, 5 Lahman) |
+| Uncompressed historical data source | 10.90 GB |
+| HDFS Bronze data | 10.5 GB |
+| Batch datasets | 19 Silver tables, 20 Gold views; 691.6 MB |
+| Historical play-by-play serving data | 16,756,076 |
+| Total historical HBase rows | 17,420,104 |
+| Serving and speed views | 8 HBase views, 4 speed tables |
+| Compressed historical archives | Retrosheet 762 MB, Lahman 5 MB |
+
+## 1. Application Links
+
+- **[Application URL](https://d29wzh2bx7g80.cloudfront.net/)** - deployed big data application SportFrenzy
+- **[Github Repo](https://github.com/bellaland/SportFrenzy)** - source code, demo screenshots and README
+- **[Github Release Demo video](https://github.com/bellaland/SportFrenzy/releases/tag/demo)** or **[Google Drive Demo video](https://drive.google.com/file/d/13bgKcBiQHRCVFhSBz0DaafyZxTIgH4j1/view?usp=sharing)** - all features demo
+
+## 2. Use Big Data Architecture to build SportFrenzy
+
+SportFrenzy is a big data application using Lambda architecture to support sports analytics. It precomputes historical games, stores them in a distributed serving database, processes new games through a durable message queue, and exposes the results through a web application. 
+
+### 2.1 Lambda Architecture
+SportFrenzy uses Lambda architecture to build batch, serving and speed layers as below.
+
+```mermaid
+flowchart TD
+    A[Retrosheet and Lahman CSVs] --> B[HDFS Bronze: raw data]
+    A2[MLB historical schedule and details] --> C
+    B --> C[Spark SQL: typed Silver facts and dimensions]
+    C --> D[Gold analytical views]
+    D --> E[HBase versioned historical views]
+    D --> M[Spark MLlib attendance forecasting]
+    D --> W[Historical-form win probability]
+    M --> P[Precomputed predictions]
+    W --> P
+    F[Ticketmaster / SportStats / MLB schedule API] --> G[Node.js producers and validation]
+    R[Historical replay] --> G
+    G --> K[Kafka / MSK topics]
+    K --> S[Spark Structured Streaming on EMR]
+    S --> H[HBase persistent speed views]
+    S --> Q[HDFS checkpoints]
+    E --> J[Node.js API / AWS Lambda]
+    H --> J
+    P --> J
+    U[Browser: React SPA] --> CF[CloudFront HTTPS]
+    CF --> S3[S3 static website assets]
+    CF --> AG[API Gateway]
+    AG --> J
+    U -. Authentication .-> CO[Cognito]
+```
+
+| Layer | Technology | Responsibility |
+|---|---|---|
+| Batch | HDFS, Scala, Spark SQL, Parquet, optional Hive registration | Preserve historical inputs, clean and join records, compute analytical views and ML features. |
+| Serving | HBase, HBase REST, Node.js | Publish versioned materialized views; serve point lookups and bounded prefix scans. |
+| Speed | Kafka/MSK, Node.js, Scala, Spark Structured Streaming | Consume new observations and replay messages, validate and persist incremental state. |
+| Machine learning | PySpark MLlib, Python | Train and evaluate attendance models; generate forecasts and historical-form win estimates. |
+| Web | React, Vite, Node.js, API Gateway, Lambda, S3, CloudFront, Cognito | Provide interactive queries, visualizations, authentication and refresh. |
+| Infrastructure | AWS EMR, YARN, CloudFormation, IAM | Separate distributed processing from serverless request handling and provision cloud resources. |
 
 
-## Data
+### 2.2 The Vs of Big Data
+SportFrenzy supports scalable processing and follows Vs of big data as below.
+
+| Dimension | Application to SportFrenzy |
+|---|---|
+| Volume | 10.90 GB of original CSV data, 10.5 GB Bronze storage, 226,221 games, 24,270 player profiles and 16,756,076 play records in the serving snapshot, silver and gold occupy 691.6 MB|
+| Velocity | Scheduled API ingestion, Kafka messages and incremental Spark batch update current observations without rebuilding the historical dataset |
+| Variety | Historical CSVs, typed Parquet tables, nested API JSON, schedules, scores, event observations, replay records and feedback |
+| Veracity | Explicit schemas, normalized identifiers, validated event envelopes, rejection records, temporal ordering and separation of replay from actual observations |
+| Variability | Game day and off season workloads differ, Kafka buffers incoming messages, Spark resources can be adjusted, serverless web tier scales independently |
+| Value | Historical exploration, performance comparisons, upcoming event discovery, attendance forecasting, estimated matchup outcomes |
+
+
+### 2.3 Hadoop & Data Lake
+SportFrenzy uses HDFS, scalable storage and veracity to store raw historical files in HDFS and apply distributed processing to game and play-level records.
+
+### 2.4 Hive & Data Ingestion
+SportFrenzy uses typed data, efficient storage, SQL transformations, and external tables to build bronze CSV manifest, typed silver and gold parquet, Spark SQL and Hive intergration.
+
+### 2.5 Serving Layer
+SportFrenzy uses precomputed views, NoSQL, row keys, and HBase REST to build 8 historical HBase views, composite keys, versioned publication and REST access. It provides game, date, season, team, player and leaderboard views.
+
+### 2.6 Spark & Kafka
+SportFrenzy uses distributed transformation, aggregation, and durable queues to build scala Spark jobs and Node.js Kafka producers. Historical play replay provides repeatable streaming services.
+
+### 2.7 Speed Layer
+SportFrenzy uses two stage ingestion, mutable real time views, and concurrency to build Kafka to Spark structured streaming to HBase and conditional row mutations and checkpoints.
+
+### 2.8 Web Layer
+SportFrenzy uses CDN, SPA, serverless API, private networking and authentication to build React/Vite, S3, CloudFront, API Gateway, Lambda, HBase REST and Cognito.
+
+### 2.9 SparkML
+SportFrenzy uses PySpark MLlib to train regression models and predict attendance and winning rate.
+
+### 2.10 AWS Deployment
+SportFrenzy uses AWS to deploy and build scalable web services.
+
+
+## 3. Data
+
+### 3.1 Raw data
 Below you can find the data source used in the application.
-| Source | Type | Content | Link |
-| ------ | ---- | ------- | ---- |
-| TicketMaster | API | Current and future Event | https://app.ticketmaster.com/discovery/v2/events.json |
-| SportStats | API | Result | https://api.sportstatsapi.com/api/v1/baseball/matches |
-| Retrosheet | CSV | Historical event (1897-2025) | https://www.retrosheet.org/downloads/csvdownloads.html? |
-| Lahman | CSV | Historical event (1871-2025) | https://sabr.app.box.com/s/y1prhc795jk8zvmelfd3jq7tl389y6cd |
+| Source | Format | Coverage and purpose |
+|---|---|---|
+| [Retrosheet](https://www.retrosheet.org/downloads/csvdownloads.html) | CSV | Historical game records, team and player game statistics, play-by-play|
+| [SABR Lahman database](https://sabr.app.box.com/s/y1prhc795jk8zvmelfd3jq7tl389y6cd) | CSV | Historical player, team and franchise statistics|
+| [MLB Stats API](https://statsapi.mlb.com/) | JSON | Schedule, recent game results, game details and player statistics |
+| [Ticketmaster Discovery API](https://app.ticketmaster.com/discovery/v2/events.json) | JSON | Current and future sporting events and venue information |
+| [SportStats API](https://api.sportstatsapi.com/api/v1/baseball/matches) | JSON | Game scores, status and results |
+| Historical replay | JSON | Replay sessions|
+| User feedback | JSON | Ratings and comments|
+
+### 3.2 Batch layer
+Big data techniques prove storege efficiency. In the batch layer, combined Silver and Gold data is approximately 93.6% smaller than Bronze directory (about 15.5× smaller). This reflects schema selection, cleaning, normalization, columnar Parquet encoding and transformations. Big data techinuques also show veracity. The batch layer reports zero rejected games, zero malformed play rows, zero invalid play keys, zero unknown game play records and zero duplicate Lahman batting or pitching stint keys. They also preserve 52 team score conflicts, 416 team mapping issues, 21 ambiguous player-ID mappings, 9 duplicate Retrosheet batting candidates, 2 duplicate fielding candidates and 57 play score conflicts for inspection. 
+
+#### 3.2.1 Bronze data, raw historical data
+Original historical data are stored in HDFS. The manifest is [`batch/schemas/bronze_sources.json`](batch/schemas/bronze_sources.json), with related scala schema definitions in `BronzeSchemas.scala`.
+
+| Source | File | Purpose | Expected raw bytes |
+|---|---|---|---:|
+| Retrosheet | `allplayers.csv` | Historical player identities and reference information | 11,518,282 |
+| Retrosheet | `batting.csv` | Game-level batting statistics | 684,510,209 |
+| Retrosheet | `discreps.csv` | Historical data discrepancies | 9,105,488 |
+| Retrosheet | `ejections.csv` | Ejection records | 1,882,653 |
+| Retrosheet | `fielding.csv` | Game-level fielding statistics | 513,703,534 |
+| Retrosheet | `gameinfo.csv` | Game identifiers, dates, teams, scores and attendance | 45,446,111 |
+| Retrosheet | `pitching.csv` | Game-level pitching statistics | 157,426,406 |
+| Retrosheet | `plays.csv` | Detailed play-by-play events | 9,267,481,903 |
+| Retrosheet | `teamstats.csv` | Team statistics by game | 190,224,031 |
+| Lahman | `Batting.csv` | Player batting statistics by season/stint | 7,999,073 |
+| Lahman | `People.csv` | Player identities and biographies | 3,223,128 |
+| Lahman | `Pitching.csv` | Player pitching statistics by season/stint | 5,112,472 |
+| Lahman | `Teams.csv` | Team statistics by season | 701,384 |
+| Lahman | `TeamsFranchises.csv` | Franchise identifiers and names | 5,610 |
+| **Total** | **14 files** | | **10,898,340,284** |
+
+#### 3.2.2 Silver data, typed data 
+Spark reads raw data using schemas, normalizes values and identifiers, and writes typed Parquest datasets. Fact tables represent measurable observations, dimension tables provide identities and descriptive attributes.
+
+| Table / view | Run | Rows | Logical size | Grain and purpose |
+|---|---|---:|---:|---|
+| `fact_game` | Base | 226,221 | 4.2 MiB | Game-level date, teams, scores and attendance |
+| `fact_team_game` | Base | 452,442 | 4.0 MiB | Team per game; canonical performance records |
+| `dim_team_season` | Base | 3,614 | 447.8 KiB | Historical team identities by season |
+| `fact_lahman_team_season` | Base | 3,614 | 501.4 KiB | Lahman annual team statistics |
+| `fact_team_game_alternatives` | Base | 53,688 | 833.5 KiB | Alternative source records retained separately |
+| `dim_franchise` | Extended | 203 | 4.5 KiB | Historical franchise identities |
+| `dim_player` | Extended | 24,270 | 540.6 KiB | Player identities and profiles |
+| `dim_retro_player_season` | Extended | 131,211 | 3.0 MiB | Retrosheet player/team/season reference |
+| `fact_batting_season_stint` | Extended | 128,598 | 4.2 MiB | Batting by player, season and stint |
+| `fact_discrepancy` | Extended | 140,231 | 2.2 MiB | Historical discrepancies |
+| `fact_ejection` | Extended | 19,780 | 1.0 MiB | Ejection records |
+| `fact_pitching_season_stint` | Extended | 57,630 | 2.9 MiB | Pitching by player, season and stint |
+| `fact_play` | Extended | 16,756,076* | 255.1 MiB | Ordered play-by-play records |
+| `fact_player_game_batting` | Extended | 5,729,830 | 27.9 MiB | Player batting by game |
+| `fact_player_game_batting_alternatives` | Extended | 41,958 | 870.2 KiB | Alternative batting records |
+| `fact_player_game_fielding` | Extended | 5,274,440 | 22.3 MiB | Player fielding by game |
+| `fact_player_game_fielding_alternatives` | Extended | 15,517 | 421.6 KiB | Alternative fielding records |
+| `fact_player_game_pitching` | Extended | 1,239,820 | 9.5 MiB | Player pitching by game |
+| `fact_player_game_pitching_alternatives` | Extended | 34,433 | 770.7 KiB | Alternative pitching records |
+**Total: 19 Silver tables, 30,333,576 rows and 340.7 MB.**
+
+#### 3.2.3 Gold data, analytical views
+Spark SQL and DataFrame transformations apply joins, filtering, grouping, aggregation, and window operations before web requests arrive. Columnar Parquet storage is used for analytical projection and distributed scans.
+
+| Table / view | Run | Rows | Logical size | Grain and purpose |
+|---|---|---:|---:|---|
+| `mv_attendance_by_team_season` | Base | 3,007 | 323.3 KiB | Attendance trends |
+| `mv_game` | Base | 226,221 | 4.7 MiB | Historical game details |
+| `mv_games_by_date` | Base | 25,374 | 445.5 KiB | Daily game analytics |
+| `mv_games_by_season` | Base | 529 | 176.9 KiB | Seasonal game summaries |
+| `mv_head_to_head` | Base | 17,885 | 343.7 KiB | Historical matchup comparisons |
+| `mv_lahman_team_season` | Base | 3,614 | 761.2 KiB | Lahman annual team statistics |
+| `mv_team_game` | Base | 452,442 | 14.3 MiB | Team performance per game |
+| `mv_team_season` | Base | 3,043 | 671.4 KiB | Team seasonal performance |
+| `mv_discrepancies_by_season` | Extended | 263 | 65.6 KiB | Discrepancy summaries |
+| `mv_ejections_by_season` | Extended | 2,802 | 124.4 KiB | Ejection summaries |
+| `mv_franchise` | Extended | 203 | 6.5 KiB | Franchise profiles |
+| `mv_game_play_summary` | Extended | 208,691 | 5.2 MiB | Game-level play and scoring summaries |
+| `mv_player_batting_season` | Extended | 118,184 | 11.0 MiB | Player batting by season |
+| `mv_player_directory` | Extended | 24,270 | 540.6 KiB | Player identity lookup |
+| `mv_player_game_batting` | Extended | 5,729,820 | 121.2 MiB | Player game batting analytics |
+| `mv_player_game_fielding` | Extended | 5,183,581 | 107.5 MiB | Player game fielding analytics |
+| `mv_player_game_pitching` | Extended | 1,239,820 | 44.1 MiB | Player game pitching analytics |
+| `mv_player_pitching_season` | Extended | 52,953 | 5.3 MiB | Player pitching by season |
+| `mv_retro_player_season` | Extended | 113,790 | 5.0 MiB | Retrosheet player seasonal summary |
+| `mv_scoring_by_inning` | Extended | 3,738,184 | 29.2 MiB | Inning and half-inning scoring summaries |
+**Total: 20 Gold views, 17,144,676 rows and 350.9 MB.**
 
 
-## How to build
-Use Lambda architecture and techniques as below.
-| Component | Programming | Tool | 
-| --------- | ----------- | ---- | 
-| API ingestion and scheduling | TypeScript,Node.js | npm | 
-| JSON schema validation | TypeScript, JSON schema | npm | 
-| Kafka producers | TypeScript,Node.js | npm | 
-| Batch processing | Scala, Spark SQL | Maven |
-| Streaming | Scala, Spark Streaming | Maven |
-| ML | Scala, Spark MLlib | Maven |
-| Serving database setup |HBase Shell, SQL, script | Shell |
-| Backend REST API | TypeScript, Node.js | npm |
-| Frontend dashboard | TypeScript, React | Vite, npm |
-| AWS infra | CloudFormation YAML | AWS CLI |
+### 3.3 Serving layer
+Serving layer avoids executing expensive Spark SQL or Hive jobs for requests. `ServingViews.scala` transforms analytical datasets into 8 lookup views. `ServingPublisher.scala` publishes, verifies and activates a named snapshot.
 
-1. Ingest historical data model from Retrosheet and Lahman to build batch layer.
-Firstly, ingest bronze data from raw 14 CSVs.
-| Source | Table | Purpose |
-| ------ | ----- | ------- |
-| Retrosheet | applayers.csv | |
-| Retrosheet | batting.csv | |
-| Retrosheet | discreps.csv | |
-| Retrosheet | ejections.csv | |
-| Retrosheet | fielding.csv | |
-| Retrosheet | gameinfo.csv | |
-| Retrosheet | pitching.csv | |
-| Retrosheet | plays.csv | |
-| Retrosheet | teamstats.csv | |
-| Lahman | Batting.csv | |
-| Lahman | People.csv | |
-| Lahman | Pitching.csv | |
-| Lahman | Teams.csv | |
-| Lahman | TeamsFranchises.csv | |
+| HBase view | Row key | Query pattern | Published rows |
+|---|---|---|---:|
+| `game_by_id` | game ID | Point lookup of a game | 226,221 |
+| `games_by_date` | yyyyMMdd, game ID | Date-prefix scan | 226,221 |
+| `team_season` | ID system, team ID, season | Team and season history | 6,657 |
+| `head_to_head` | team A, team B, season | Matchup history | 17,885 |
+| `player_profile` | player ID | Player profile | 24,270 |
+| `player_stats` | player ID, season | Player season statistics | 118,184 |
+| `leaderboard` | season, metric, padded rank, player ID | Ordered top-player queries | 44,590 |
+| `game_plays` | hash salt, game ID, padded play ordinal | Ordered play-by-play lookup | 16,756,076 |
+**Total: 8 verified historical HBase views, 17,420,104 published rows.**
 
-Secondly, build silver tables.
-| Table | Purpose |
-| ----- | ------- |
-| fact_game | information by game including date, team, final score, attendance |
-| fact_team_game | information by team per game including hits, home runs, strikeouts |
-| dim_team_season | historical team identities and names |
-| fact_lahman_team_season | lahman's annual team stats |
+### 3.4 Speed layer
+Speed layer uses two stage ingestion: producers publish normalized observations to a durable message queue, and a streaming application consumers the queue to update current views. Node.js provider processes poll APIs, normalize payloads and publish score and event observations to Kafka/MSK topics. Spark structured streaming subscribes to score, event, and replay topics and processes bounded micro batches on YARN. Each message is validated for source, schema version, entity ID, message ID, timestamp, and replay flag. Invalid messages are recorded with topic metadata. Valid observations are writtern to HBase using revisions and conditional operations. Spark checkpoints persist progress in HDFS,a restarted query can resume using existing checkpoint. API reads current state and frontend regreshes it. Historical replay is isolated from actual results.
 
-Thirdly, build gold tables.
-| Table | Purpose |
-| ----- | ------- |
-| mv_game | game detail page |
-| mv_team_game | team performance in individual games |
-| mv_team_season | wins, losses, winning percentage, runs by team per year |
-| mv_games_by_season | seasonal game counts and run totals |
-| mv_games_by_date | game calendar and daily analytics |
-| mv_head_to_head | historical matchups |
-| mv_attendance_by_team_season | attendance trends |
+| Speed table | Function |
+|---|---|
+| `live_game_state` | Latest score/status observation per game entity |
+| `live_event_state` | Latest event observation per entity |
+| `replay_events` | Immutable replay events scoped by session, entity and message ID |
+| `speed_rejected` | Invalid-envelope metadata, keyed by Kafka topic |
 
-2. Build serving layer by creating pre-computed tables. 
+### 3.5 Predictions using machine learning
+SportFrenzy uses distributed machine learning to predict attendance and winning rate. Attendance prediction loads the gold game dataset, filters positive attendance records, builds prior home game attendance features, and encodes team identities, month, and day of week using SparkML pipeline. It splits train through 2023, validation in 2024-2025 and test in 2026. Regression error is measured via MAE and RMSE. Forecasts are precomputed. Winning probability prediction estimated each team's recent form from outcomes preceding matchup date and uses 162 recent games per team, min history requirement, smoothing and historical home field advantage. Forecasts are normalized to sum to one. 
 
-3. Build speed layer using Kafka and 
-## Webpage
-1. Games: schedules, scores, inning summaries, source freshness
-2. Events: upcoming events, venues, tickets
-3. Historical analytics: team records, game counts, attendance, trends
-4. Predictions: outcome, attendance
+| Prediction | Method | User-facing output |
+|---|---|---|
+| Attendance | PySpark MLlib regression: linear regression and gradient-boosted trees, compared with a baseline | Estimated number of audience |
+| Winning probability | Historical team form and smoothed league home field advantage | Home and away win probabilities |
 
+## 4. Features & Deployment
+SportFrenzy has 6 pages as below. React SPA is built with Vite and delivered through S3 and CloudFront. API Gateway routes JSON requests to AWS Lambda, backend accesses the cluster's HBase REST service through private networking. The cluster applies distributed computation. Cognito handles user authentication. Infra is defined in `infra/template.yaml` and deployed with AWS CLI and CloudFormation scripts. Routes are defined in `speed/api/src/app.js` and API contract is defined in `speed/contracts/openapi.yaml`.
 
-## API
-| Method | Endpoint | Data |
-| ------ | -------- | ---- |
-| GET | /api/games?date=... | Games by date view |
-| GET | /api/games/{id} | Current game and historical information |
-| GET | /api/events?team=... | Current event ticket view |
-| GET | /api/teams/{id}/stats | Historical batch view |
-| GET | /api/games/{id}/prediction | Spark ML prediction view |
-| GET | /api/system/freshness | Latest successful source observations |
-| POST | /api/feedback | Authenticated user submission to Kafka |
+| Page | Function |
+|---|---|
+| Home | Overview, navigation, latest completed games and upcoming events |
+| Game Explorer | Historical game search by team, season and date |
+| Live & Events | Upcoming events, current observations, latest results, replay and updates |
+| Teams & Players | Profiles, season statistics and leaderboards for hits, home runs and pitching strikeouts |
+| Predictions | Upcoming matchups, estimated win probabilities and attendance |
+| Account | Cognito sign-in/sign-out, game ratings and comments |
 
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/overview` | Homepage summary |
+| GET | `/api/history/games?date=2025-07-04&limit=3` | Historical games by day |
+| GET | `/api/history/games/{gameId}` | Game details |
+| GET | `/api/history/search` | Historical search |
+| GET | `/api/history/teams` | Team directory |
+| GET | `/api/history/players` | Player directory |
+| GET | `/api/history/players/{playerId}` | Player profile and statistics |
+| GET | `/api/history/leaderboard?season=2025&metric=home_runs` | Seasonal leaderboard |
+| GET | `/api/live/snapshot` | Current live event snapshot |
+| GET | `/api/events` | Upcoming event observations |
+| GET | `/api/predictions` | Precomputed attendance and winning estimates |
+| GET | `/api/health`, `/api/history/status`, `/api/speed/status` | System and data availability |
+| GET | `/api/providers/status` | Provider freshness and status |
+| POST | `/api/feedback` | Authenticated feedback when enabled |
 
-### Environment
-| Component | Version | Path |
-| --------- | ------- | ---- |
-| Region | AWS us-east-2 | ip-172-31-28-224.us-east-2.compute.internal |
-| SSH user | hadoop | n/a |
-| Spark | 3.5.8-amzn-0 | n/a |
-| Scala | 2.12.18 | n/a |
-| Java | 17.0.21 | n/a |
-| HBase | 2.6.4-amzn-2 | n/a |
-| Hive/Beeline | ok | n/a |
+## 5. Application code
+SportFrenzy is built using following tools and code.
 
-1. hostname
-ip-172-31-28-224.us-east-2.compute.internal
+| Component | Language & build tool |
+|---|---|
+| Batch, serving and speed layer | Scala & Maven |
+| ML | Python & PySpark MLlib |
+| API, ingestion, validation and Kafka producers | JavaScript, Node.js & npm |
+| Web application | React JSX & Vite , npm |
+| Infrastructure and deployment | CloudFormation YAML , Bash & AWS CLI |
 
-2. whoami
-hadoop
+```text
+SportFrenzy/
+├── batch/
+│   ├── pom.xml
+│   ├── schemas/bronze_sources.json
+│   ├── src/main/scala/com/sportfrenzy/batch/
+│   │   ├── BronzeSchemas.scala
+│   │   ├── HistoricalBatch.scala
+│   │   ├── ExtendedBatch.scala
+│   │   ├── OrderedPlays.scala
+│   │   └── Mlb*.scala
+│   ├── scripts/                      # Submit, verify batch runs
+│   └── tests/
+├── serving/
+│   ├── pom.xml
+│   ├── src/main/scala/com/sportfrenzy/serving/
+│   │   ├── ServingViews.scala
+│   │   ├── ServingPublisher.scala
+│   │   └── HBaseStore.scala
+│   ├── scripts/run_serving.sh
+│   └── tests/
+├── speed/
+│   ├── pom.xml
+│   ├── src/main/scala/com/sportfrenzy/speed/
+│   │   ├── SpeedStreaming.scala
+│   │   └── FeedbackStreaming.scala
+│   ├── api/                          # Node.js REST API, providers, auth, Kafka
+│   │   ├── src/
+│   │   └── test/
+│   ├── client/                       # React SPA, Vite build
+│   ├── ml/                           # Attendance, winning predictions
+│   ├── contracts/openapi.yaml
+│   ├── fixtures/
+│   └── scripts/                      # Local, cluster operations
+├── ingestion/                        # Ingestion by source
+├── scripts/                          # MLB enrichment, integration utilities
+├── infra/                            # AWS CloudFormation, deployment
+├── tests/production_smoke.py
+├── screenshots/
+└── README.md
+```
 
-3. hdfs dfs -ls /
-Found 5 items
-drwxr-xr-x   - hdfs   hdfsadmingroup          0 2026-11-04 23:16 /apps
-drwxr-xr-x   - hadoop hdfsadmingroup          0 2026-11-08 22:23 /inputs
-drwxrwxrwt   - hdfs   hdfsadmingroup          0 2026-11-10 21:56 /tmp
-drwxr-xr-x   - hdfs   hdfsadmingroup          0 2026-11-08 22:26 /user
-drwxr-xr-x   - hdfs   hdfsadmingroup          0 2026-11-04 23:16 /var
+## 6. How to run
+User can log in to SportFrenzy and view live or historical game information directly. To run the source code, need access to EMR cluster, Kafka/MSK, HBase and AWS infra, source data and deployment catalogs. Please refer to following environment information to configure.
 
-4. spark-submit --version
-Welcome to
-      ____              __
-     / __/__  ___ _____/ /__
-    _\ \/ _ \/ _ `/ __/  '_/
-   /___/ .__/\_,_/_/ /_/\_\   version 3.5.8-amzn-0
-      /_/
-                        
-Using Scala version 2.12.18, OpenJDK 64-Bit Server VM, 17.0.21
-Branch branch-3.5.8-amzn-0
-Compiled by user release on 2026-09-28T01:27:20Z
-Revision 596c5e6b7df3bf46af05b88b038bcf396c94cbf4
-Url https://git-codecommit.us-west-2.amazonaws.com/v1/repos/Aws157Spark
-Type --help for more information.
+| Component | Environment |
+|---|---|
+| AWS region | `us-east-2` |
+| Cluster SSH user | `hadoop` |
+| Hadoop | 3.4.2-amzn-2 |
+| Spark | 3.5.8-amzn-0 |
+| Scala | 2.12.18 |
+| Java | 17 |
+| HBase | 2.6.4-amzn-2 |
+| Kafka | MSK and Kafka client |
+| Local tools | Git, Maven, Python 3, Node.js 20+, npm, AWS CLI |
 
-5. hbase version
-SLF4J: Class path contains multiple SLF4J bindings.
-SLF4J: Found binding in [jar:file:/usr/lib/hbase/lib/client-facing-thirdparty/log4j-slf4j-impl-2.17.2.jar!/org/slf4j/impl/StaticLoggerBinder.class]
-SLF4J: Found binding in [jar:file:/usr/lib/hadoop/lib/slf4j-reload4j-1.7.36.jar!/org/slf4j/impl/StaticLoggerBinder.class]
-SLF4J: See http://www.slf4j.org/codes.html#multiple_bindings for an explanation.
-SLF4J: Actual binding is of type [org.apache.logging.slf4j.Log4jLoggerFactory]
-HBase 2.6.4-amzn-2
-Source code repository git://ip-10-0-146-209.us-west-2.compute.internal/codebuild/output/src910986465/src/build/hbase/rpm/BUILD/hbase-2.6.4-amzn-2 revision=c9aeda40527d1fa0c820e2ada9c08163a521d4e7
-Compiled by release on Wed Aug 12 09:37:25 AM UTC 2026
-From source with checksum 75A2E1534B6B096BEF1CAE90678BC44FB9DAEA176651FA88FF409A3A0DFEBECA29731E0AF6ED0B36C1565B6F11C8D814600C70E3820AC24C29C483595BEBB608
+Build the application using following commands. Stage built JARs on cluster in `~/sportfrenzy/jars/` using the filenames expected by the submit scripts. Copy the source scripts, configure the cluster environment and verify HDFS, YARN, HBase and MSK connectivity before running jobs. Some runtime paths in the cluster scripts need to stage scripts and provider code into `config/`, `scripts/` and `runtime/provider/` under `~/sportfrenzy`.
 
-6. command -v beeline
-/usr/bin/beeline
+```bash
+git clone https://github.com/bellaland/SportFrenzy.git
+cd SportFrenzy
+mvn -f batch/pom.xml clean package
+mvn -f serving/pom.xml clean package
+mvn -f speed/pom.xml clean package
+(cd speed/api && npm ci && npm test)
+(cd speed/client && npm ci && npm run build)
+```
 
-7. hdfs dfs -ls /user
-Found 10 items
-drwxrwxrwx   - hadoop hdfsadmingroup          0 2026-11-20 23:51 /user/hadoop
-drwxrwxr-x   - hbase  hbase                   0 2026-11-04 23:16 /user/hbase
-drwxr-xr-x   - mapred mapred                  0 2026-11-04 23:16 /user/history
-drwxrwxrwx   - hdfs   hdfsadmingroup          0 2026-11-04 23:16 /user/hive
-drwxrwxrwx   - hue    hue                     0 2026-11-04 23:16 /user/hue
-drwxrwxrwx   - livy   livy                    0 2026-11-04 23:16 /user/livy
-drwxrwxrwx   - oozie  oozie                   0 2026-11-04 23:16 /user/oozie
-drwxrwxrwx   - root   hdfsadmingroup          0 2026-11-04 23:16 /user/root
-drwxrwxrwx   - spark  spark                   0 2026-11-04 23:16 /user/spark
-drwxr-xr-x   - yarn   hdfsadmingroup          0 2026-11-20 17:36 /user/yarn
+Ingest and process historical data in the cluster. Use a new run ID. The original cluster deployment uses staged copies under `scripts/`. Download and unpack the Retrosheet and Lahman archives and upload the 14 required CSVs to their corresponding HDFS Bronze source directories. Include the MLB enrichment inputs if rebuilding the 2026 snapshot.
 
-8. hdfs dfs -ls /tmp
-Found 5 items
-drwxrwxrwt   - yarn   hdfsadmingroup          0 2026-11-08 22:25 /tmp/entity-file-history
-drwxrwxrwx   - mapred mapred                  0 2026-11-04 23:16 /tmp/hadoop-yarn
-drwx-wx-wx   - hive   hdfsadmingroup          0 2026-11-20 05:11 /tmp/hive
-drwxr-xr-x   - hadoop hdfsadmingroup          0 2026-11-08 22:18 /tmp/jars
-drwxr-xr-x   - hadoop hdfsadmingroup          0 2026-11-10 21:56 /tmp/sparkml
-
-
-
-# commands
-1. run submit batch
 ```bash
 cd ~/sportfrenzy
 source config/cluster.env
-bash scripts/submit_extended_batch.sh \
-  history_all_001 extended_all_001 all all
+hdfs dfs -ls -R "$HDFS_BASE/bronze"
+hdfs dfs -du -h "$HDFS_BASE/bronze"
+
+bash batch/scripts/submit_batch.sh history_all_001 all
+bash batch/scripts/verify_batch.sh history_all_001
+bash batch/scripts/submit_extended_batch.sh history_all_001 extended_all_001 all all
+bash batch/scripts/verify_extended_batch.sh extended_all_001
+hdfs dfs -cat "$HDFS_BASE/gold/runs/extended_all_001/_EXTENDED_READY"
 ```
 
-2. run verify batch
+Publish and activate historical serving snapshot. Use a new snapshot name for a new publication and activate after verification. Confirm historical access through HBase REST and `/api/history/status`.
+
 ```bash
-bash scripts/verify_extended_batch.sh extended_all_001
+bash serving/scripts/check_serving_prereqs.sh
+bash serving/scripts/run_serving.sh publish serving_all_001 history_all_001 extended_all_001 all all
+bash serving/scripts/run_serving.sh verify serving_all_001 history_all_001 extended_all_001 all all
+bash serving/scripts/run_serving.sh activate serving_all_001 history_all_001 extended_all_001 all all
 ```
 
-3. check data
+Run speed layer. Configure authorized MSK brokers, score, event, replay topic names, IAM authentication and persistent HDFS checkpoint location in `config/cluster.env`. Create topics before starting consumers. `create_kafka_topics.sh` is a Kafka setup helper. For a smoke test, use `run_speed smoke once` with the dedicated smoke topic and checkpoint. Inspect provider logs, Kafka messages and `SPEED MICRO-BATCH COMMITTED` output. Preserve the live checkpoint when restarting the same query.
+
 ```bash
-hdfs dfs -cat \
-  "$HDFS_BASE/gold/runs/extended_all_001/_EXTENDED_READY"
+cd ~/sportfrenzy
+source config/cluster.env
+mkdir -p run logs
+
+bash speed/scripts/cluster/supervise-provider.sh
+
+cd ~/sportfrenzy
+source config/cluster.env
+source speed/scripts/cluster/streaming.sh
+run_speed live continuous
 ```
-## Final deployment status
 
-SportFrenzy is deployed using AWS S3, CloudFront,
-API Gateway, Lambda and Cognito, with an EMR-hosted
-distributed data pipeline.
+Train the model using a new model output path. Use the forecast and export scripts with the matching batch run, trained model, fixture data and generated catalog destinations. Deployment needs `games.ndjson`, `players.ndjson`, `teams.ndjson`, `overview.json` and `forecast_predictions.json` under `speed/api/catalog/`.
 
-Website:
-https://d29wzh2bx7g80.cloudfront.net
+```bash
+mkdir -p data/forecasts/run_002
+spark-submit --master yarn speed/ml/train_attendance.py \
+  --hdfs-base "$HDFS_BASE" --batch-run history_all_001 \
+  --out data/forecasts/run_002/model_metrics_002.json \
+  --model-path "$HDFS_BASE/models/attendance/run_002"
+python3 speed/ml/predict_attendance.py --help
+python3 speed/scripts/export_dashboard_catalog.py --help
+```
+Run SportFrenzy. Prepare env files in `speed/api/` and `speed/client/` and configure the SSH tunnel for the private HBase REST gateway. Open `http://localhost:5173`. The API listens on `http://127.0.0.1:4000`. The local HBase tunnel uses port `18080`.
 
-### Implemented
+```bash
+bash speed/scripts/start_local.sh
 
-- Historical MLB analytics covering 1897–2026.
-- HDFS Bronze, Silver and Gold batch processing.
-- HBase historical and persistent speed views.
-- Kafka ingestion and Spark Structured Streaming.
-- Checkpoint-based streaming recovery.
-- Revision-based persistent event reconciliation.
-- Cluster-hosted MLB schedule polling.
-- Supervised provider process restart.
-- Spark MLlib attendance forecasting.
-- Historical-form winning probability estimation.
-- Historical play-by-play replay.
-- Cognito authentication.
-- Browser-local game reviews and comments.
+bash speed/scripts/check_status.sh
+curl -fsS http://127.0.0.1:4000/api/health
+curl -fsS 'http://127.0.0.1:4000/api/history/games?date=2025-07-04&limit=3'
+```
 
-### Deployment limitations
+Deploy with authorized AWS identity, shared stack outputs, private HBase endpoint and catalogs. Build the React frontend using the stack's site and Cognito settings and uploads it to S3. The website is served through CloudFront. The deployed API depends on the cluster.
 
-- Real user reviews are stored on the current browser,
-  not in shared cloud storage.
-- Distributed feedback processing is implemented but
-  production activation requires secure storage.
-- Ticketmaster and SportStats continuous polling
-  require approved API credential configuration.
-- Attendance forecasts are precomputed model outputs.
-- Winning probabilities are statistical estimates.
-- Automatic Spark process restart and complete
-  cluster-reboot recovery are not yet verified.
-- The deployment depends on course-managed infrastructure.
+```bash
+bash infra/deploy.sh
 
-### Production verification
+bash infra/deploy-site.sh
+```
 
-Run:
+Test and validate deployed website. SportFrenzy follows the workflow: historical files in HDFS → Silver and Gold computation and verification → HBase serving snapshot → provider observation in Kafka → Spark micro-batch commit → refreshed API and webpage. Use source schema contract tests to validate manifest and batch schemas. Use streaming smoke test to demonstrate ingestion, validation and HBase mutation. Use recovery and revision tests to check duplicate and previous updates and checkpoint behavior. Use API integration tests to check historical lookup, live events, prediction serving, replay and authentication. Use production smoke test to check deployed historical data, persistent events, predictions, directories and replay. Check the application's functions. 
 
-    python3 tests/production_smoke.py
+```bash
+python3 -m unittest discover -s batch/tests
+python3 -m unittest discover -s serving/tests
+python3 -m unittest discover -s speed/ml/tests
+(cd speed/api && npm test)
+python3 tests/production_smoke.py
+```
 
-The script checks authentication configuration,
-historical data, persistent events, predictions,
-team/player directories and historical replay data.
+## 7. Application Design
+SportFrenzy follows state of the art big data architecture and techniques.
+- balance batch and speed layer: batch layer produce historical views, speed layer handles new observations, SportFrenzy reconcile current-state revisions independently of historical snapshot activation.
+- serving layer flexibility: HBase views improve lookup efficiency but need additional storage and view design. Spark SQL is used for complex analysis.
+- real-time data ingestion: streaming data depends on API quota, polling interval, and MLB season. Label replayed historical plays. 
+- persistent layer: HBase persistance and Spark checkpoints support restart recovery.
+- ML forecast: precompute attendance and winning forecasts
 
+### References 
+MPCS 53014 course materials.
