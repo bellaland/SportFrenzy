@@ -9,6 +9,11 @@ import { ChangeDetector, chicagoDate, fetchSportstats, fetchTicketmaster } from 
 export function createPoller({ publish, env = process.env, now = () => new Date(),
                                  loadTicketmaster = fetchLeagueSchedule, loadSportstats = fetchSportstats, onChange = () => {} }) {
     const detector = new ChangeDetector();
+
+    const scheduleEnabled =
+        env.ENABLE_MLB_SCHEDULE === 'true' ||
+        Boolean(env.TICKETMASTER_API_KEY);
+
     const periods = {
         score: Math.max(1800000, Number(env.SCORE_POLL_MS) || 3600000),
         event: Math.max(600000, Number(env.EVENT_POLL_MS) || 1800000)
@@ -79,7 +84,7 @@ export function createPoller({ publish, env = process.env, now = () => new Date(
         } finally { scoreBusy = false; onChange(); }
     }
     async function events() {
-        if (eventBusy || !env.TICKETMASTER_API_KEY) return;
+        if (eventBusy || !scheduleEnabled) return;
         eventBusy = true;
         status.ticketmaster.lastAttempt = now().toISOString();
         try {
@@ -128,7 +133,7 @@ export function createPoller({ publish, env = process.env, now = () => new Date(
             );
         }
 
-        if (env.TICKETMASTER_API_KEY) {
+        if (scheduleEnabled) {
             void queuePoll(() => events());
 
             timers.push(

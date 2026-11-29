@@ -1,0 +1,322 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: SportFrenzy MLB - private HBase, Lambda HTTP API and CloudFront SPA
+Parameters:
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+  LambdaSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  HBaseRestUrl:
+    Type: String
+  HBasePrivateHost:
+    Type: String
+  PermissionsBoundaryArn:
+    Type: String
+  WebAclArn:
+    Type: String
+    Default: ''
+  OriginVerifySecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+  UserPoolId:
+    Type: String
+  CognitoIssuer:
+    Type: String
+  FeedbackEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+  FeedbackHmacKey:
+    Type: String
+    NoEcho: true
+    Default: ''
+    AllowedPattern: '^$|^[a-fA-F0-9]{64}$'
+  FeedbackEncryptionKey:
+    Type: String
+    NoEcho: true
+    Default: ''
+    AllowedPattern: '^$|^[a-fA-F0-9]{64}$'
+  MskClusterArn:
+    Type: String
+  MskBootstrapBrokersIam:
+    Type: String
+Rules:
+  RequireFeedbackKeys:
+    RuleCondition: !Equals [!Ref FeedbackEnabled, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref FeedbackHmacKey, '']]
+        AssertDescription: Feedback HMAC key required
+      - Assert: !Not [!Equals [!Ref FeedbackEncryptionKey, '']]
+        AssertDescription: Feedback encryption key required
+Conditions:
+  EnableFeedback: !Equals [!Ref FeedbackEnabled, 'true']
+  HasWebAcl: !Not [!Equals [!Ref WebAclArn, '']]
+Resources:
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !Ref PermissionsBoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies: !If
+        - EnableFeedback
+        - - PolicyName: write-sportfrenzy-feedback
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [kafka-cluster:Connect, kafka-cluster:DescribeCluster]
+                  Resource: !Ref MskClusterArn
+                - Effect: Allow
+                  Action: [kafka-cluster:DescribeTopic, kafka-cluster:WriteData]
+                  Resource: !Join
+                    - ''
+                    - - !Select [0, !Split [':cluster/', !Ref MskClusterArn]]
+                      - ':topic/'
+                      - !Select [1, !Split [':cluster/', !Ref MskClusterArn]]
+                      - '/bellahe.sportfrenzy.feedback'
+        - !Ref AWS::NoValue
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: src/lambda.handler
+      Code: ../build/lambda
+      Role: !GetAtt ApiRole.Arn
+      Timeout: 29
+      MemorySize: 1536
+      VpcConfig:
+        SecurityGroupIds: [!Ref LambdaSecurityGroupId]
+        SubnetIds: !Ref SubnetIds
+      Environment:
+        Variables:
+          NODE_ENV: production
+          HBASE_REST_URL: !Ref HBaseRestUrl
+          HBASE_PRIVATE_HOST: !Ref HBasePrivateHost
+          ALLOW_PRIVATE_HBASE: 'true'
+          ENABLE_PERSISTENT_SPEED: 'true'
+          ENABLE_LOCAL_FEEDBACK: 'false'
+          ENABLE_DISTRIBUTED_FEEDBACK: !Ref FeedbackEnabled
+          KAFKA_AUTH_MODE: msk-iam
+          KAFKA_BROKERS: !If [EnableFeedback, !Ref MskBootstrapBrokersIam, '']
+          KAFKA_FEEDBACK_TOPIC: bellahe.sportfrenzy.feedback
+          KAFKA_CLIENT_ID: bellahe-sportfrenzy-feedback-api
+          FEEDBACK_HMAC_KEY: !If [EnableFeedback, !Ref FeedbackHmacKey, '']
+          FEEDBACK_ENCRYPTION_KEY: !If [EnableFeedback, !Ref FeedbackEncryptionKey, '']
+          AUTO_POLL_PROVIDERS: 'false'
+          COGNITO_USER_POOL_ID: !Ref UserPoolId
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+          ORIGIN_VERIFY_SECRET: !Ref OriginVerifySecret
+          TRUST_GATEWAY_IDENTITY: 'true'
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ApiFunction}'
+      RetentionInDays: 14
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPoolId
+      ClientName: !Ref AWS::StackName
+      GenerateSecret: false
+      SupportedIdentityProviders: [Google]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, profile]
+      CallbackURLs:
+        - !Sub 'https://${Distribution.DomainName}/auth/callback'
+      LogoutURLs:
+        - !Sub 'https://${Distribution.DomainName}/'
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-api'
+      ProtocolType: HTTP
+  HttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiFunction.Arn
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 29000
+  JwtAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref HttpApi
+      Name: cognito
+      AuthorizerType: JWT
+      IdentitySource: [$request.header.Authorization]
+      JwtConfiguration:
+        Issuer: !Ref CognitoIssuer
+        Audience: [!Ref UserPoolClient]
+  PublicReadRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /api/{proxy+}
+      Target: !Sub 'integrations/${ApiIntegration}'
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*/api/*'
+  AuthMeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /api/auth/me
+      AuthorizationType: JWT
+      AuthorizerId: !Ref JwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+  FeedbackMeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /api/feedback/me
+      AuthorizationType: JWT
+      AuthorizerId: !Ref JwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+  FeedbackWriteRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: POST /api/feedback
+      AuthorizationType: JWT
+      AuthorizerId: !Ref JwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+  # ---------- Static site ----------
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+
+  SiteOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-site'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub '${SiteBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+
+  # Each page of the app is a folder with an index.html (client/report/index.html, ...), and S3
+  # only serves exact keys, so this maps /<page> and /<page>/ to /<page>/index.html. Paths with
+  # a file extension pass through. It runs on the site behavior only, never on /api/*.
+  PagePathRewrite:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub '${AWS::StackName}-page-path'
+      AutoPublish: true
+      FunctionConfig:
+        Comment: /<page> and /<page>/ -> /<page>/index.html
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var uri = request.uri;
+          if (uri.lastIndexOf('.') < uri.lastIndexOf('/') || uri.charAt(uri.length - 1) === '/') {
+            request.uri = '/index.html';
+          }
+          return request;
+        }
+
+  # ---------- CloudFront: one HTTPS front door for both ----------
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: SportFrenzy MLB
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        WebACLId: !If [HasWebAcl, !Ref WebAclArn, !Ref AWS::NoValue]
+        # Deliberately no CustomErrorResponses: rewriting 404 -> index.html would swallow API 404s.
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+          - Id: api
+            DomainName: !Sub '${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+            OriginCustomHeaders:
+              - HeaderName: X-Origin-Verify
+                HeaderValue: !Ref OriginVerifySecret
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6          # Managed-CachingOptimized
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # Managed-SecurityHeadersPolicy
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt PagePathRewrite.FunctionMetadata.FunctionARN
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE] # POST for weather reports
+            Compress: true
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled: HBase serves every query
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader (CloudFront always forwards Authorization on POST)
+            ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+
+Outputs:
+  SiteUrl:
+    Value: !Sub 'https://${Distribution.DomainName}'
+  SiteBucketName:
+    Value: !Ref SiteBucket
+  DistributionId:
+    Value: !Ref Distribution
+  ApiFunctionName:
+    Value: !Ref ApiFunction
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  DirectApiUrl:
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'

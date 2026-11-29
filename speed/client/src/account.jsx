@@ -1,3 +1,4 @@
+import { browserFeedback, browserFeedbackEnabled } from './browser-feedback.js';
 import React, {
     useEffect,
     useState
@@ -36,6 +37,24 @@ export async function accountRequest(
     token,
     options = {}
 ) {
+    if (
+        browserFeedbackEnabled &&
+        /^\/api\/feedback(?:\/|\?|$)/.test(route)
+    ) {
+        return browserFeedback(
+            route,
+            token,
+            options,
+            async accessToken => {
+                const result = await accountRequest(
+                    '/api/auth/me',
+                    accessToken
+                );
+                return result.user;
+            }
+        );
+    }
+
     const headers = {
         ...(options.headers || {})
     };
@@ -418,7 +437,7 @@ export function FanReviewPage({
         async function load() {
             try {
                 const aggregate = await accountRequest(
-                    `/api/feedback/summary?entityId=${id}`
+                    `/api/feedback/summary?entityId=${id}`, auth.token
                 );
 
                 const mine = auth.token
@@ -486,7 +505,11 @@ export function FanReviewPage({
                     body: JSON.stringify({
                         entityId: selected.game_id,
                         rating,
-                        comment
+                        comment,
+                        ...(browserFeedbackEnabled ? {
+                            gameName: gameName(selected),
+                            gameDate: selected.game_date
+                        } : {})
                     })
                 }
             );
@@ -496,7 +519,9 @@ export function FanReviewPage({
             } else {
                 setSummary(result);
                 setExisting(true);
-                setMessage('Thank you! Your game review has been saved.');
+                setMessage(browserFeedbackEnabled
+                    ? 'Your review is saved on this browser.'
+                    : 'Thank you! Your game review has been saved.');
             }
 
         } catch (err) {
@@ -511,6 +536,13 @@ export function FanReviewPage({
         <div className="fan-page-heading">
             <div className="kicker">FAN EXPERIENCE</div>
             <h1>Rate &amp; Comment</h1>
+                {browserFeedbackEnabled &&
+                    <p className="muted">
+                        Demo mode: reviews are stored on this
+                        browser only. Avoid sharing private
+                        or sensitive information.
+                    </p>
+                }
 
             <p>
                 Find a completed MLB game and share
@@ -648,7 +680,9 @@ export function FanReviewPage({
             </strong>
 
             <div className="fan-rating-summary">
-                <span>Overall fan rating</span>
+                <span>{browserFeedbackEnabled
+                    ? 'Your rating on this device'
+                    : 'Overall fan rating'}</span>
 
                 <strong>
                     {summary?.averageRating != null
@@ -848,7 +882,9 @@ export function FanReviews({
                 <p>{row.comment || 'No comment'}</p>
 
                 <p className="muted">
-                    Overall fan rating:{' '}
+                    {browserFeedbackEnabled
+                        ? 'Your saved rating:'
+                        : 'Overall fan rating:'}{' '}
                     {row.summary?.averageRating ?? '—'}/5
                     {' · '}
                     {row.summary?.responses || 0} reviews
