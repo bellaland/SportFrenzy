@@ -12,11 +12,12 @@ import { catalogStatus, overviewCatalog, modelMetrics, searchCatalog, recentCata
     searchHistoricalGames, historicalGameSummary
 } from './catalog.js';
 import {
-    localFeedbackEnabled,
+    feedbackEnabled,
+    distributedFeedbackEnabled,
     feedbackSummary,
     submitFeedback,
     personalFeedback
-} from './feedback.js';
+} from './feedback-service.js';
 import { authConfiguration, requireUser } from './auth.js';
 
 
@@ -101,6 +102,13 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                 const user = await requireUser(req);
                 return send(200, { authenticated: true, user });
             }
+            if (req.method === 'GET' && path === '/api/speed/status') {
+                return send(200, store.speedStatus || {
+                    enabled: false,
+                    connected: false
+                });
+            }
+
             if (req.method === 'GET' && path === '/api/providers/status') return send(200, { data: getProviderStatus() });
             if (req.method === 'GET' && path === '/api/live/games') return send(200, { data: [...store.games.values()] });
             if (req.method === 'GET' && path === '/api/replay/games') return send(200, { data: [...store.replayGames.values()] });
@@ -264,7 +272,7 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                         completedProviderGames: [...store.games.values()].filter(game => game.data?.completed === true).length,
                         upcomingEvents: store.events.size, replayGames: store.replayGames.size,
                         retainedFeedMessages: store.feed.length },
-                    feedback: { enabled: localFeedbackEnabled() && authConfiguration().enabled, authenticated: true, ...feedbackSummary() },
+                    feedback: { enabled: feedbackEnabled() && authConfiguration().enabled, authenticated: true, ...(await feedbackSummary()) },
                     yarn: { connected: false, message: 'YARN application metrics not configured; local counters are not Spark job counts' },
                     kafka: { configured: Boolean(process.env.KAFKA_BROKERS), note: 'Configuration is not proof of active consumers or persisted HBase speed tables' }
                 });
@@ -288,10 +296,10 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                     });
                 }
 
-                const reviews = personalFeedback(
+                const reviews = await Promise.all((await personalFeedback(
                     user,
                     entityId
-                ).map(row => {
+                )).map(async row => {
                     const game = historicalGameSummary(
                         row.entityId
                     );
@@ -330,11 +338,11 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                         ...row,
                         gameName,
                         gameDate,
-                        summary: feedbackSummary(
+                        summary: await feedbackSummary(
                             row.entityId
                         )
                     };
-                });
+                }));
 
                 return send(200, {
                     data: reviews,
@@ -343,13 +351,13 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
             }
 
             if (req.method === 'GET' && path === '/api/feedback/summary') {
-                return send(200, { enabled: localFeedbackEnabled(), ...feedbackSummary(base.searchParams.get('entityId') || '') });
+                return send(200, { enabled: feedbackEnabled(), ...(await feedbackSummary(base.searchParams.get('entityId') || '')) });
             }
             if (req.method === 'POST' && path === '/api/feedback') {
 
                 const user = await requireUser(req);
                 const remote = req.socket.remoteAddress || '';
-                if (!localFeedbackEnabled() || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote))
+                if (!feedbackEnabled() || (!distributedFeedbackEnabled() && !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)))
                     return send(403, { error: 'Authenticated feedback prototype only runs on loopback. Configure persistent storage for deployment.' });
                 let raw = '';
                 for await (const chunk of req) {
@@ -383,7 +391,8 @@ export function createApp({ store = new FeedStore(), devToken = process.env.DEV_
                     liveFinished
                 );
                 if (!allowed) return send(404, { error: 'Choose a game from the available list' });
-                return send(201, submitFeedback(value, user));
+                const result = await submitFeedback(value, user);
+                return send(result.pending ? 202 : 201, result);
             }
 
             // Read-only replay data.

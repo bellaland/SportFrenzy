@@ -717,3 +717,32 @@ export function recentCatalogGames(limit = 8) {
         label: 'Historical completed MLB games — not live SportStats scores',
         data: recentRows.slice(0, cap) };
 }
+
+
+// Cache verified completed MLB game identifiers
+// for batch-speed reconciliation.
+let completedMlbSource = null;
+let completedMlbIds = new Set();
+
+export function completedMlbGameIds() {
+    const rows = load('games');
+
+    if (!rows) {
+        throw new Error('Historical catalog unavailable');
+    }
+
+    if (completedMlbSource !== rows) {
+        completedMlbIds = new Set(
+            rows.filter(row =>
+                /^mlb_\\d+$/.test(row.game_id) &&
+                row.home_runs != null &&
+                row.away_runs != null &&
+                row.completed_result !== false
+            ).map(row => row.game_id)
+        );
+
+        completedMlbSource = rows;
+    }
+
+    return completedMlbIds;
+}
