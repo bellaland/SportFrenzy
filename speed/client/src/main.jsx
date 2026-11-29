@@ -73,6 +73,7 @@ function useNavigation() {
 }
 function Stream({ onStatus }) {
     useEffect(() => {
+        if (import.meta.env.VITE_DISABLE_SSE === 'true') return;
         const stream = new EventSource(`${API}/api/stream`);
         stream.onopen = () => onStatus('connected');
         stream.onerror = () => onStatus('reconnecting');
@@ -98,7 +99,7 @@ function useLiveStream() {
         const controller =
             new AbortController();
 
-        const source =
+        const source = import.meta.env.VITE_DISABLE_SSE === 'true' ? null :
             new EventSource(`${API}/api/stream`);
 
         function applySnapshot(snapshot) {
@@ -119,6 +120,7 @@ function useLiveStream() {
             });
         }
 
+        if (source) {
         source.onopen = () => {
             connected = true;
             setConnection('connected');
@@ -142,6 +144,8 @@ function useLiveStream() {
             }
         );
 
+        }
+
         // HTTP recovery also supports environments where
         // a persistent SSE connection is unavailable.
         async function recover() {
@@ -159,6 +163,7 @@ function useLiveStream() {
 
                 if (!connected) {
                     applySnapshot(snapshot);
+                    setConnection('connected');
                 }
             } catch {
                 // Preserve last known data during a failure.
@@ -175,7 +180,7 @@ function useLiveStream() {
         return () => {
             active = false;
             controller.abort();
-            source.close();
+            source?.close();
             clearInterval(timer);
         };
 
@@ -853,7 +858,7 @@ function Feedback({ items, historyGames = [], auth, onLogin }) {
             const result = await fetchJson('/api/feedback', { method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth.token}` },
                 body: JSON.stringify({ entityId: entity, rating: Number(rating), comment }) });
-            setMessage(`Thanks for your feedback! This game has ${result.responses} review(s) with an average rating of ${result.averageRating}/5.`);
+            setMessage(result.pending ? 'Review submitted. Check My Reviews after processing.' : `Thanks for your feedback! This game has ${result.responses} review(s) with an average rating of ${result.averageRating}/5.`);
             setComment('');
         } catch (err) { setMessage(err.message); }
     }

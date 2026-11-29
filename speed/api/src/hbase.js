@@ -21,7 +21,11 @@ function getBase() {
         err.status = 503; throw err;
     }
     const u = new URL(base);
-    if (!['127.0.0.1', 'localhost', '::1'].includes(u.hostname)) {
+    const privateAllowed = process.env.ALLOW_PRIVATE_HBASE === 'true' &&
+        Boolean(process.env.HBASE_PRIVATE_HOST) && u.hostname === process.env.HBASE_PRIVATE_HOST &&
+        u.protocol === 'http:' && u.port === '8070' && !u.username && !u.password &&
+        u.pathname === '/' && !u.search && !u.hash;
+    if (!privateAllowed && !['127.0.0.1', 'localhost', '::1'].includes(u.hostname)) {
         const err = new Error('HBASE_REST_URL must target loopback via a private SSH tunnel');
         err.status = 503; throw err;
     }
@@ -37,7 +41,7 @@ async function requestRows(table, rowSpec, search = '') {
         const e = new Error(`Cannot reach private HBase REST gateway: ${err.message}`);
         e.status = 503; throw e;
     }
-    if (response.status === 404) return [];
+    if (response.status === 404 || response.status === 204) return [];
     if (!response.ok) {
         const e = new Error(`HBase REST returned HTTP ${response.status}`);
         e.status = 502; throw e;
@@ -143,4 +147,106 @@ export async function catalogMetadata() {
     if (!record.snapshot || !tablePart(record.snapshot)) throw new Error('Missing active serving snapshot');
     return { snapshot: record.snapshot, batchRun: record.batch_run ?? null,
         extendedRun: record.extended_run ?? null, updatedAt: record.updated_at ?? null };
+}
+
+
+// Mutable speed-layer tables, separate from historical snapshots.
+const SPEED_VIEWS = Object.freeze({
+    games: 'bellahe_live_game_state',
+    events: 'bellahe_live_event_state'
+});
+
+export async function persistentSpeedRows(view) {
+    if (!Object.hasOwn(SPEED_VIEWS, view)) {
+        throw new Error('Unsupported speed view');
+    }
+
+    const table = encodeURIComponent(
+        `sf:${SPEED_VIEWS[view]}`
+    );
+
+    const pageSize = 500;
+    const result = new Map();
+
+    let start = null;
+
+    for (let page = 0; page < 100; page++) {
+
+        const query = new URLSearchParams({
+            column: 'd:json',
+            limit: String(pageSize + 1)
+        });
+
+        if (start !== null) {
+            query.set('startrow', start);
+        }
+
+        const response = await fetch(
+            `${getBase()}/${table}/*?${query}`,
+            {
+                headers: {
+                    Accept: 'application/json'
+                },
+                signal: AbortSignal.timeout(15000)
+            }
+        );
+
+        if (response.status === 204) {
+            return [...result.values()];
+        }
+
+        if (!response.ok) {
+            throw new Error(
+                `Persistent speed view HTTP ${response.status}`
+            );
+        }
+
+        const rows = decodeRows(
+            await response.json()
+        );
+
+        if (!rows.length) {
+            return [...result.values()];
+        }
+
+        for (const row of rows) {
+            result.set(row.rowKey, row.data);
+        }
+
+        const last = rows.at(-1).rowKey;
+
+        if (rows.length < pageSize + 1) {
+            return [...result.values()];
+        }
+
+        if (last === start) {
+            throw new Error(
+                'Speed view pagination did not advance'
+            );
+        }
+
+        start = last;
+    }
+
+    throw new Error(
+        'Speed view scan exceeded its safety limit'
+    );
+}
+
+
+// Feedback data is read only by the API; user keys are never accepted from clients.
+function feedbackTable() {
+    return process.env.NODE_ENV !== 'production' && process.env.FEEDBACK_SMOKE_READ === 'true'
+        ? 'sf:bellahe_feedback_smoke_v1' : 'sf:bellahe_feedback_v1';
+}
+export async function feedbackViewRow(key) {
+    if (!/^[A-Za-z0-9_|-]{3,500}$/.test(key)) throw new Error('Invalid feedback row');
+    const rows = await requestRows(feedbackTable(),encodeURIComponent(key));
+    return rows.find(row=>row.rowKey===key)?.data ?? null;
+}
+export async function feedbackViewPrefix(prefix) {
+    if (!/^u\|[a-f0-9]{64}\|$/.test(prefix)) throw new Error('Invalid feedback prefix');
+    const rows = await requestRows(feedbackTable(),`${encodeURIComponent(prefix)}*`,'?limit=1001');
+    if (rows.length>=1001) throw Object.assign(new Error('Review page limit exceeded'),{status:503});
+    return rows.filter(row=>row.rowKey.startsWith(prefix)).map(row=>row.data);
 }

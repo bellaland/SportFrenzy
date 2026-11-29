@@ -491,12 +491,13 @@ export function FanReviewPage({
                 }
             );
 
-            setSummary(result);
-            setExisting(true);
-
-            setMessage(
-                'Thank you! Your game review has been saved.'
-            );
+            if (result.pending) {
+                setMessage('Review submitted. It will appear in My Reviews after processing.');
+            } else {
+                setSummary(result);
+                setExisting(true);
+                setMessage('Thank you! Your game review has been saved.');
+            }
 
         } catch (err) {
             setReviewError(err.message);
