@@ -238,9 +238,7 @@ object MlbOrderedPlays {
       )
       .cache()
 
-    // Do not publish an incomplete sequence as a
-    // complete replay. Exclude the entire affected
-    // game from the playable view.
+
     val invalidGames =
       issues.select("game_id").distinct()
 
@@ -275,7 +273,7 @@ object MlbOrderedPlays {
       col("game_id"),
       col("play_ordinal"),
 
-      // MLB records do not have Retrosheet CSV offsets.
+
       lit(null).cast("long")
         .as("source_byte_offset"),
 
@@ -285,7 +283,7 @@ object MlbOrderedPlays {
       col("batting_team_code"),
       col("pitching_team_code"),
 
-      // Filled after verified player identity mapping.
+
       lit(null).cast("string").as("retro_batter_id"),
       lit(null).cast("string").as("retro_pitcher_id"),
 
@@ -320,7 +318,7 @@ object MlbOrderedPlays {
     (fact, issues)
   }
 
-  // Read-only validation.
+
   def main(args: Array[String]): Unit = {
     require(
       args.length == 2,

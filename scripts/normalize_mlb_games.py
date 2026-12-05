@@ -3,8 +3,6 @@ import json
 from pathlib import Path
 from collections import Counter
 
-# MLB team ID -> existing Retrosheet-compatible code.
-# This mapping is intended for modern MLB seasons.
 
 TEAM_CODES = {
     108: "ANA",

@@ -145,8 +145,7 @@ if "MlbPlayerStats.load(" not in s:
 
     replace_once(old, new)
 
-    # Register the additional official season tables
-    # if optional Spark SQL catalog registration is used.
+
     old = """      register(spark, conf, modeSilver, modeGold)"""
 
     new = """      val mlbSeasonTables =

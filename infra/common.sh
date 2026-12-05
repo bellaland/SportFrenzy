@@ -1,9 +1,8 @@
-# Shared by deploy.sh and deploy-site.sh (sourced, not run).
-# Works out who is deploying, which stack is theirs, and reads the class-wide settings.
+
 
 CLASS_STACK=${CLASS_STACK:-webapp-class}
 
-# IAM user name of whoever's credentials are active, e.g. student-jdoe.
+
 CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
 case "$CALLER_ARN" in
   *:user/*) USER_NAME=${CALLER_ARN##*/} ;;
@@ -13,7 +12,7 @@ case "$CALLER_ARN" in
     ;;
 esac
 
-# Every student's stacks, and so their resources, are named <user-name>-<app>.
+
 APP=${1:-sportfrenzy}
 STACK="$USER_NAME-$APP"
 

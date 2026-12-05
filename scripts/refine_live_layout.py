@@ -3,7 +3,7 @@ from pathlib import Path
 p = Path("speed/client/src/main.jsx")
 source = p.read_text()
 
-# Identify only the existing Live component.
+
 start = source.index(
     "function Live({ live, auth, go }) {"
 )
@@ -15,9 +15,7 @@ end = source.index(
 
 s = source[start:end]
 
-# ============================================================
-# 1. Remove redundant top-level statistics
-# ============================================================
+
 
 metrics_start = s.index(
     '<div className="metric-grid">'
@@ -33,9 +31,7 @@ s = (
     s[tabs_start:]
 )
 
-# ============================================================
-# 2. Add dedicated Game Updates tab
-# ============================================================
+
 
 old = "['replay', 'Replay']"
 
@@ -47,9 +43,7 @@ assert s.count(old) == 1, \
 
 s = s.replace(old, new, 1)
 
-# ============================================================
-# 3. Display Game Updates only in its own tab
-# ============================================================
+
 
 updates_start = s.index(
     '<Panel title="Game updates">'
@@ -76,9 +70,6 @@ s = (
     s[updates_end:]
 )
 
-# ============================================================
-# 4. Keep feedback only under Results for now
-# ============================================================
 
 feedback_start = s.index(
     '<Feedback'
@@ -101,9 +92,6 @@ s = (
     s[feedback_end:]
 )
 
-# ============================================================
-# 5. Improve empty live game wording
-# ============================================================
 
 s = s.replace(
     'No games in progress have been reported.',
@@ -111,9 +99,7 @@ s = s.replace(
     'Explore upcoming matchups or recent results.'
 )
 
-# ============================================================
-# 6. Improve empty results wording
-# ============================================================
+
 
 s = s.replace(
     'No newly completed games have\n'
@@ -121,9 +107,7 @@ s = s.replace(
     'No new final scores are currently available.'
 )
 
-# ============================================================
-# Save only the updated Live component
-# ============================================================
+
 
 updated = (
     source[:start] +

@@ -93,3 +93,13 @@ logs/
 feedback.keys
 config/provider.env
 config/provider.env.*
+
+# Demo videos
+video/
+*.mov
+*.mp4
+
+# Demo videos
+video/
+*.mov
+*.mp4

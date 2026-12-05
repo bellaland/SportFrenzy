@@ -28,9 +28,7 @@ def replace_section(content, start, end, new):
     return content[:a] + new + "\n" + content[b:]
 
 
-# ============================================================
-# 1. Shared player identity and directory search
-# ============================================================
+
 
 file = "speed/api/src/catalog.js"
 s = read(file)
@@ -346,14 +344,11 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 2. Team and player detail API
-# ============================================================
 
 file = "speed/api/src/app.js"
 s = read(file)
 
-# Separate import avoids modifying earlier Game Explorer imports.
+
 s = replace_once(
     s,
     "import http from 'node:http';",
@@ -665,9 +660,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 3. Dedicated Teams & Players frontend
-# ============================================================
 
 file = "speed/client/src/main.jsx"
 s = read(file)
@@ -1778,9 +1770,6 @@ s = replace_section(
 save(file, s)
 
 
-# ============================================================
-# 4. Preserve the existing stadium theme
-# ============================================================
 
 file = "speed/client/src/style.css"
 s = read(file)
@@ -1954,9 +1943,6 @@ s += """
 save(file, s)
 
 
-# ============================================================
-# 5. Team and player regression tests
-# ============================================================
 
 file = "speed/api/test/teams-players.test.js"
 
@@ -2307,10 +2293,6 @@ test('profile routes retrieve team and player statistics', async () => {
 });
 """)
 
-
-# ============================================================
-# Apply all validated changes
-# ============================================================
 
 for relative, content in changes.items():
     target = ROOT / relative

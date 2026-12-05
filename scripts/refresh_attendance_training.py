@@ -15,13 +15,13 @@ def replace_once(old, new):
 
 if "deploymentRefit" not in s:
 
-    # Extend the historical coverage.
+
     replace_once(
         "(F.col('season') <= 2025)",
         "(F.col('season') <= 2026)"
     )
 
-    # Use chronological evaluation splits.
+
     replace_once(
         "train = games.filter(F.col('year') <= 2022).cache()",
         "train = games.filter(F.col('year') <= 2023).cache()"
@@ -37,8 +37,7 @@ if "deploymentRefit" not in s:
         "test = games.filter(F.col('year') == 2026).cache()"
     )
 
-    # Prevent same-day games from leaking into
-    # the pregame attendance feature.
+
     replace_once(
         """        games = (games.withColumn('home_attendance_last10', F.avg('attendance').over(prior))
                  .withColumn('month', F.month('game_date').cast('double'))""",
@@ -78,7 +77,7 @@ if "deploymentRefit" not in s:
                  .withColumn('month', F.month('game_date').cast('double'))"""
     )
 
-    # Save evaluation-only model artifacts separately.
+
     replace_once(
         """            model.write().overwrite().save(f'{args.model_path.rstrip("/")}/{name}')
             saved[name] = f'{args.model_path.rstrip("/")}/{name}'

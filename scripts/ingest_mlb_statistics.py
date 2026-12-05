@@ -41,10 +41,6 @@ manifest = {
     "datasets": {}
 }
 
-# ============================================================
-# Player batting and pitching season statistics
-# ============================================================
-
 for group in ("hitting", "pitching"):
     records = {}
     offset = 0
@@ -148,10 +144,6 @@ for group in ("hitting", "pitching"):
     manifest["datasets"][
         f"player_{group}"
     ] = len(records)
-
-# ============================================================
-# Team batting and pitching statistics
-# ============================================================
 
 for group in ("hitting", "pitching"):
     payload = fetch(

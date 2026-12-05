@@ -121,7 +121,7 @@ for game in selected:
 
         print("HTTP error:", error)
 
-        # Respect server throttling or access restrictions.
+    
         if error.code in (401, 403, 429):
             print("Stopping provider requests")
             break

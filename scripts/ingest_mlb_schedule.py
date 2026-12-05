@@ -72,10 +72,6 @@ retrieved_at = datetime.now(
     timezone.utc
 ).isoformat()
 
-# ============================================================
-# Download official MLB team identities
-# ============================================================
-
 teams = fetch(
     "teams",
     {

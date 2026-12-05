@@ -28,9 +28,6 @@ def replace_section(content, start, end, new):
     return content[:a] + new + "\n" + content[b:]
 
 
-# ============================================================
-# 1. Meaningful event and score changes
-# ============================================================
 
 file = "speed/api/src/store.js"
 s = read(file)
@@ -431,9 +428,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 2. Current snapshot and meaningful updates API
-# ============================================================
 
 file = "speed/api/src/app.js"
 s = read(file)
@@ -499,9 +493,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 3. Fix provider change detection after failed publication
-# ============================================================
 
 file = "speed/api/src/providers.js"
 s = read(file)
@@ -771,9 +762,7 @@ export async function startKafkaConsumer(store) {
 save(file, kafka)
 
 
-# ============================================================
-# 5. Frontend snapshot recovery
-# ============================================================
+
 
 file = "speed/client/src/main.jsx"
 s = read(file)
@@ -892,9 +881,6 @@ s = replace_section(
 )
 
 
-# ============================================================
-# 6. Live & Events page
-# ============================================================
 
 live_page = r"""
 function LiveScoreCard({
@@ -1677,9 +1663,6 @@ s = replace_section(
 save(file, s)
 
 
-# ============================================================
-# 7. Live & Events responsive styles
-# ============================================================
 
 file = "speed/client/src/style.css"
 s = read(file)
@@ -2058,9 +2041,6 @@ test('snapshot and activity endpoints expose current observations', async () => 
 """)
 
 
-# ============================================================
-# Write all changes after successful compatibility checks
-# ============================================================
 
 for relative, content in changes.items():
     target = ROOT / relative

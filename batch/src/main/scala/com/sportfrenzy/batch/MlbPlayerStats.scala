@@ -150,8 +150,7 @@ object MlbPlayerStats {
     stat $stats
   """
 
-  // Baseball innings notation: 12.2 means 38 outs.
-  // Use the official outs field whenever available.
+
   private def pitchingOuts(prefix: String): Column = {
 
     val ip = col(s"$prefix.inningsPitched")
@@ -331,7 +330,7 @@ object MlbPlayerStats {
       joined
     }
 
-    // Official totals, not fabricated team stints.
+ 
     val battingSeason = official(
       "player_hitting",
       battingSchema,
@@ -394,7 +393,7 @@ object MlbPlayerStats {
       "Invalid official pitching totals"
     )
 
-    // Game-level player boxscores.
+
     val raw = spark.read
       .schema(gameSchema)
       .option("mode", "FAILFAST")
@@ -531,7 +530,7 @@ object MlbPlayerStats {
     )
   }
 
-  // Read-only validation before running ExtendedBatch.
+
   def main(args: Array[String]): Unit = {
 
     require(

@@ -25,10 +25,6 @@ def replace_once(source, old, new):
     return source.replace(old, new, 1)
 
 
-# ==========================================
-# 1. FeedStore: coalesced snapshot broadcasting
-# ==========================================
-
 s = updated["store"]
 
 if "scheduleBroadcast()" not in s:
@@ -140,10 +136,6 @@ else:
     print("Already optimized: store.js")
 
 
-# ==========================================
-# 2. Provider polling: yield to event loop
-# ==========================================
-
 s = updated["polling"]
 
 if "await yieldToEventLoop();" not in s:
@@ -180,9 +172,6 @@ else:
     print("Already optimized: polling.js")
 
 
-# ==========================================
-# 3. App: backpressure-aware heartbeat
-# ==========================================
 
 s = updated["app"]
 
@@ -207,9 +196,6 @@ else:
     print("Already optimized: app.js")
 
 
-# ==========================================
-# 4. Validate every candidate before writing
-# ==========================================
 
 for name, path in files.items():
 
@@ -232,10 +218,6 @@ for name, path in files.items():
 
 print("All candidate syntax checks passed")
 
-
-# ==========================================
-# 5. Back up and install
-# ==========================================
 
 for name, path in files.items():
 

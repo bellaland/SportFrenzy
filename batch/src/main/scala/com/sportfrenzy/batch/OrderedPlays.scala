@@ -37,7 +37,7 @@ object OrderedPlays {
           case e: Exception => error = s"csv_parse_${e.getClass.getSimpleName}"
         }
         if (error != null) values = Array.fill[String](width)(null)
-        // Input offset 0 is exactly the CSV header; drop it below.
+       
         Row.fromSeq(Seq[Any](offset, error, if (error == null) null else line.take(500)) ++ values.toSeq)
       }
     }

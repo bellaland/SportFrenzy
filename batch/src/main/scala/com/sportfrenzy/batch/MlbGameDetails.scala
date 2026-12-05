@@ -9,7 +9,7 @@ object MlbGameDetails {
   val Season = 2026
   val ExpectedGames = 2469L
 
-  // MLB numerical IDs to our canonical historical team codes.
+  
   val TeamCodes = Map(
     108 -> "ANA",
     109 -> "ARI",
@@ -43,9 +43,7 @@ object MlbGameDetails {
     158 -> "MIL"
   )
 
-  // Explicit projection of fields required for game
-  // and team enrichment. The complete original JSON
-  // remains preserved in HDFS Bronze.
+
   private val battingSchema = """
     STRUCT<
       runs: INT,

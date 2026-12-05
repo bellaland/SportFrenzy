@@ -7,9 +7,7 @@ app = Path("speed/api/src/app.js")
 f = feedback.read_text()
 a = app.read_text()
 
-# ============================================================
-# Personal feedback retrieval
-# ============================================================
+
 
 addition = """
 export function personalFeedback(
@@ -52,8 +50,7 @@ export function personalFeedback(
 if "export function personalFeedback(" not in f:
     f = f.rstrip() + "\n\n" + addition
 
-# Include the submitted user's current review
-# in the successful response.
+
 old_return = "    return feedbackSummary(entityId);"
 
 new_return = """    return {
@@ -73,9 +70,7 @@ if old_return in f:
         1
     )
 
-# ============================================================
-# Register authenticated feedback retrieval
-# ============================================================
+
 
 old_import = """import { localFeedbackEnabled, feedbackSummary, submitFeedback } from './feedback.js';"""
 
@@ -181,9 +176,7 @@ if "path === '/api/feedback/me'" not in a:
         1
     )
 
-# ============================================================
-# Validate both modules before installation
-# ============================================================
+
 
 updates = [
     (feedback, f),

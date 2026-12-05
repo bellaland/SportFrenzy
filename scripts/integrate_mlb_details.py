@@ -93,7 +93,6 @@ if "val baseFactTeamGame =" not in s:
     print("UPDATED: Team boxscore statistics")
 
 
-# Verify the intended integration exists.
 assert "MlbGameDetails.read(" in s
 assert "MlbGameDetails.enrichGames(" in s
 assert "MlbGameDetails.enrichTeamGames(" in s

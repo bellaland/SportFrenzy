@@ -88,8 +88,6 @@ if 'className="fan-review-workspace"' not in review:
         + review[match.end():]
     )
 
-    # Close the workspace immediately before
-    # the enclosing review page section.
     finish = review.rfind("</section>")
 
     assert finish >= 0
@@ -123,10 +121,6 @@ review = review.replace(
 a = a[:start] + review + a[end:]
 
 
-# ==========================================
-# 3. Remove duplicate Results review form
-# ==========================================
-
 pattern = (
     r"\{tab\s*===\s*'results'\s*&&\s*\("
     r"\s*<Feedback\b.*?/>"
@@ -149,10 +143,6 @@ else:
     )
     print("VERIFIED: Duplicate review already removed")
 
-
-# ==========================================
-# 4. Locate existing historical game cards
-# ==========================================
 
 live_start = m.index("function Live(")
 
@@ -187,8 +177,6 @@ if 'className="sf-final-score-fallback"' not in live:
 
     history_body = historical.group(1)
 
-    # The actual local notice contains a conditional
-    # expression, not ordinary JSX text.
     panel_start = live.index(
         '<Panel title="Games in progress">'
     )
@@ -251,10 +239,6 @@ else:
     print("VERIFIED: Latest scores fallback exists")
 
 
-# ==========================================
-# 5. Hide empty activity panel
-# ==========================================
-
 if "sf-hide-empty-activity" not in live:
 
     anchor = 'title="Game updates"'
@@ -270,8 +254,6 @@ if "sf-hide-empty-activity" not in live:
 
         panel = live[panel_start:panel_end]
 
-        # The local panel is inside a JSX conditional.
-        # Find that conditional before replacing it.
         prefix = live[:panel_start]
 
         match = re.search(
@@ -306,9 +288,6 @@ if "sf-hide-empty-activity" not in live:
             1
         )
 
-        # JSX comments cannot appear directly
-        # between attributes. Remove marker there
-        # and store it in the JS conditional.
         live = live.replace(
             anchor + " /* sf-hide-empty-activity */",
             anchor,
@@ -331,11 +310,6 @@ else:
     print("VERIFIED: Activity visibility configured")
 
 m = m[:live_start] + live + m[live_end:]
-
-
-# ==========================================
-# 6. Scoped layout and styling
-# ==========================================
 
 marker = "/* SportFrenzy verified account layout */"
 
@@ -458,10 +432,6 @@ label:first-child {
     }
 }
 """
-
-# ==========================================
-# 7. Install and validate
-# ==========================================
 
 changes = {
     account: a,

@@ -5,10 +5,6 @@ p = Path("speed/client/src/main.jsx")
 original = p.read_text()
 s = original
 
-# ======================================
-# 1. Hide empty final-score panels
-# ======================================
-
 def conditional_panel(title, condition):
     global s
 
@@ -49,10 +45,6 @@ conditional_panel(
     "replayGames.some(row => row.source !== 'demo')"
 )
 
-# ======================================
-# 2. Reuse historical results
-# ======================================
-
 live_start = s.index("function Live(")
 
 next_function = re.search(
@@ -68,7 +60,6 @@ live_end = (
 
 live = s[live_start:live_end]
 
-# Extract the existing historical result panel.
 historical = re.search(
     r'<Panel\s+title=(?:"Latest historical results"'
     r'|\{\s*finished\.length.*?\})'
@@ -92,8 +83,6 @@ if historical and "sf-latest-score-fallback" not in live:
         </div>
     """
 
-    # Accept the previous fallback component or
-    # the original empty live-score notice.
     if "<LatestAvailableScores/>" in live:
         live = live.replace(
             "<LatestAvailableScores/>",
@@ -120,10 +109,6 @@ if historical and "sf-latest-score-fallback" not in live:
         else:
             print("Skipped: live-score notice differs")
 
-# ======================================
-# 3. Improve the Results heading
-# ======================================
-
 live = live.replace(
     '<Panel title="Latest historical results">',
     """<Panel title={
@@ -136,9 +121,6 @@ live = live.replace(
 
 s = s[:live_start] + live + s[live_end:]
 
-# ======================================
-# 4. Save original and install
-# ======================================
 
 if s != original:
     backup = p.with_suffix(".jsx.before-live-ui.bak")

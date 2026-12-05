@@ -205,7 +205,7 @@ Resources:
       AuthorizationType: JWT
       AuthorizerId: !Ref JwtAuthorizer
       Target: !Sub 'integrations/${ApiIntegration}'
-  # ---------- Static site ----------
+
   SiteBucket:
     Type: AWS::S3::Bucket
     Properties:
@@ -241,9 +241,7 @@ Resources:
               StringEquals:
                 AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
 
-  # Each page of the app is a folder with an index.html (client/report/index.html, ...), and S3
-  # only serves exact keys, so this maps /<page> and /<page>/ to /<page>/index.html. Paths with
-  # a file extension pass through. It runs on the site behavior only, never on /api/*.
+
   PagePathRewrite:
     Type: AWS::CloudFront::Function
     Properties:
@@ -262,7 +260,7 @@ Resources:
           return request;
         }
 
-  # ---------- CloudFront: one HTTPS front door for both ----------
+
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -273,7 +271,7 @@ Resources:
         HttpVersion: http2and3
         PriceClass: PriceClass_100
         WebACLId: !If [HasWebAcl, !Ref WebAclArn, !Ref AWS::NoValue]
-        # Deliberately no CustomErrorResponses: rewriting 404 -> index.html would swallow API 404s.
+        
         Origins:
           - Id: site
             DomainName: !GetAtt SiteBucket.RegionalDomainName
@@ -292,8 +290,8 @@ Resources:
           TargetOriginId: site
           ViewerProtocolPolicy: redirect-to-https
           Compress: true
-          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6          # Managed-CachingOptimized
-          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # Managed-SecurityHeadersPolicy
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6          
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 
           FunctionAssociations:
             - EventType: viewer-request
               FunctionARN: !GetAtt PagePathRewrite.FunctionMetadata.FunctionARN
@@ -301,10 +299,10 @@ Resources:
           - PathPattern: /api/*
             TargetOriginId: api
             ViewerProtocolPolicy: https-only
-            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE] # POST for weather reports
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE] 
             Compress: true
-            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled: HBase serves every query
-            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader (CloudFront always forwards Authorization on POST)
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  
             ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
 
 Outputs:

@@ -39,20 +39,18 @@ def wrap_panel(title, condition):
     print("Conditional panel:", title)
 
 
-# Show newly reported final scores only when available.
 wrap_panel(
     "Recently reported final scores",
     "finished.length > 0"
 )
 
-# Show shared replay only when real replay records exist.
+
 wrap_panel(
     "Shared replay broadcast",
     "replayGames.some(row => row.source !== 'demo')"
 )
 
-# Historical results are the fallback when there
-# are no newly reported final scores.
+
 old = '<Panel title="Latest historical results">'
 
 new = """<Panel title={

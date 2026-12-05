@@ -91,7 +91,7 @@ object SpeedStreaming {
 
     val id = text(node, "messageId")
 
-    // A deterministic ordering survives retries.
+    
     f"$effective%019d|$observed%019d|$id"
   }
 

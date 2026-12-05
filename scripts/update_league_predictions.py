@@ -13,7 +13,7 @@ def replace_once(old, new):
 
     s = s.replace(old, new, 1)
 
-# Support full regular-season fixture coverage.
+
 replace_once(
     """    if len(request['fixtures']) > 250:
         raise ValueError('At most 250 fixtures per batch')""",
@@ -22,9 +22,7 @@ replace_once(
         raise ValueError('At most 5000 fixtures per batch')"""
 )
 
-# Preserve the existing general feature computation
-# for historical-date fixtures, while optimizing
-# future-season inference.
+
 
 start = s.index(
     "    historical = (games.alias('g')"
@@ -111,9 +109,7 @@ replace_once(
     "'source': 'mlb_fixture_spark_gold_features',"
 )
 
-# Prevent repeated win-form calculations for
-# identical home/away pairings after the
-# latest available historical result.
+
 
 replace_once(
     """    completed = []
@@ -156,7 +152,7 @@ replace_once(
         win_chances = win_cache[win_key]"""
 )
 
-# Write completed exports atomically.
+
 replace_once(
     """        output.write_text(json.dumps(result, indent=2) + '\\n')""",
     """        if not result['predictions']:
@@ -173,7 +169,7 @@ replace_once(
         temp.replace(output)"""
 )
 
-# Validate Python syntax before changing the file.
+
 compile(s, str(p), "exec")
 
 p.write_text(s)

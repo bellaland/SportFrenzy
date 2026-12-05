@@ -29,10 +29,6 @@ def replace_once(content, old, new, label):
     return content.replace(old, new, 1)
 
 
-# ============================================================
-# 1. Historical replay reconstruction
-# ============================================================
-
 file = "speed/api/src/historical-replay.js"
 
 if (ROOT / file).exists():
@@ -365,10 +361,6 @@ export function buildHistoricalReplay(
 """)
 
 
-# ============================================================
-# 2. Historical replay API
-# ============================================================
-
 file = "speed/api/src/app.js"
 s = read(file)
 
@@ -472,9 +464,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 3. Suppress initial schedule notifications
-# ============================================================
 
 file = "speed/api/src/polling.js"
 s = read(file)
@@ -525,9 +514,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 4. More accurate activity notifications
-# ============================================================
 
 file = "speed/api/src/store.js"
 s = read(file)
@@ -570,9 +556,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 5. Personal historical replay UI
-# ============================================================
 
 file = "speed/client/src/main.jsx"
 s = read(file)
@@ -1240,9 +1223,6 @@ s = replace_once(
 )
 
 
-# ============================================================
-# 6. Add personal replay to the existing Replay tab
-# ============================================================
 
 start = """        {tab === 'replay' &&"""
 end = """        <Panel title="Game updates">"""
@@ -1337,9 +1317,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 7. Existing MLB color theme
-# ============================================================
 
 file = "speed/client/src/style.css"
 s = read(file)
@@ -1548,9 +1525,6 @@ s += """
 save(file, s)
 
 
-# ============================================================
-# 8. Regression tests
-# ============================================================
 
 file = "speed/api/test/historical-replay.test.js"
 
@@ -1730,9 +1704,6 @@ test('initial schedule does not flood activity notifications', () => {
 """)
 
 
-# ============================================================
-# Apply validated modifications
-# ============================================================
 
 for relative, content in changes.items():
     target = ROOT / relative

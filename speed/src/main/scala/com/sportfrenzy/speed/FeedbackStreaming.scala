@@ -15,9 +15,6 @@ import org.apache.spark.SparkFiles
 import org.apache.spark.sql.{DataFrame, SparkSession}
 import org.apache.spark.sql.streaming.Trigger
 
-/** One writer per feedback checkpoint/table. The game index is authoritative;
-  * replaying a failed batch repairs the user index and recomputes summaries.
-  * Only ciphertext and pseudonymous user keys enter this pipeline. */
 object FeedbackStreaming {
   private val family = Bytes.toBytes("d")
   private val json = Bytes.toBytes("json")
@@ -46,7 +43,7 @@ object FeedbackStreaming {
       val cipher = txt(n,"encryptedComment")
       require(cipher.length <= 2200 && cipher.matches("[A-Za-z0-9_-]{16}\\.[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]{22}"))
       revision(n)
-      // Rebuild an explicit allowlist of fields. Never persist arbitrary extra fields.
+    
       val clean = mapper.createObjectNode()
       Seq("schemaVersion","entityId","userKey","id","createdAt","encryptedComment")
         .foreach(k => clean.put(k, txt(n,k)))
@@ -82,7 +79,7 @@ object FeedbackStreaming {
   private def process(batch: DataFrame, t: Table, id: Long): Unit = {
     val touched = mutable.Set.empty[String]
     var valid = 0L; var rejected = 0L
-    // Bounded micro-batches; the single driver owns all mutations and aggregates.
+   
     batch.toLocalIterator().asScala.foreach { row =>
       validate(row.getAs[String]("payload")) match {
         case None => rejected += 1
@@ -93,7 +90,7 @@ object FeedbackStreaming {
             case Some(old) if revision(old).compareTo(revision(n)) >= 0 => old
             case _ => put(t,g,n); n
           }
-          // Even a duplicate or stale message repairs this index after a crash.
+          
           put(t,u,winner)
           touched += game; valid += 1
       }

@@ -18,10 +18,6 @@ def replace_once(old, new, label):
     s = s.replace(old, new, 1)
 
 
-# ============================================================
-# 1. MLB Stats API source reader
-# ============================================================
-
 helper = r"""
   // MLB Stats API team identifiers mapped to the existing
   // historical team-code namespace.
@@ -355,9 +351,7 @@ replace_once(
 )
 
 
-# ============================================================
-# 4. Merge team-game facts
-# ============================================================
+
 
 replace_once(
     """      val factTeamGame = canonicalStats.join(factGame.select("game_id", "season"),
@@ -377,9 +371,7 @@ replace_once(
 )
 
 
-# ============================================================
-# 5. Add 2026 team identity mappings
-# ============================================================
+
 
 replace_once(
     """      val dimTeamSeason = teamsScoped.select(""",
@@ -410,9 +402,7 @@ replace_once(
 )
 
 
-# ============================================================
-# 6. Validate merged 2026 facts
-# ============================================================
+
 
 replace_once(
     """      checkedUnique(mvGame, Seq("game_id"), "mv_game")""",

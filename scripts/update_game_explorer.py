@@ -30,10 +30,6 @@ def replace_section(content, start, end, new):
     return content[:a] + new + "\n" + content[b:]
 
 
-# ============================================================
-# 1. Historical game search and pagination
-# ============================================================
-
 file = "speed/api/src/catalog.js"
 s = read(file)
 
@@ -249,10 +245,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 2. Improve existing HBase play retrieval
-# ============================================================
-
 file = "speed/api/src/hbase.js"
 s = read(file)
 
@@ -285,10 +277,6 @@ s = replace_once(
 
 save(file, s)
 
-
-# ============================================================
-# 3. Extend existing API routes
-# ============================================================
 
 file = "speed/api/src/app.js"
 s = read(file)
@@ -418,10 +406,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 4. React game winner and detailed game results
-# ============================================================
-
 file = "speed/client/src/main.jsx"
 s = read(file)
 
@@ -496,8 +480,6 @@ s = replace_once(
     "winner field"
 )
 
-# Improve historical result wording without presenting
-# missing completion flags as a scheduled game.
 
 s = replace_once(
     s,
@@ -511,9 +493,6 @@ s = replace_once(
 )
 
 
-# ============================================================
-# 5. Improve play-by-play presentation
-# ============================================================
 
 play_component = r"""
 function GamePlayList({ plays, possiblyTruncated = false }) {
@@ -655,9 +634,6 @@ s = replace_once(
 )
 
 
-# ============================================================
-# 6. Dedicated historical Game Explorer
-# ============================================================
 
 game_explorer = r"""
 function GameSearchCard({ game, onOpen }) {
@@ -1187,8 +1163,7 @@ function GameExplorer() {
 
 """
 
-# Keep the original Explorer component for the
-# Teams & Players page and its existing profile functionality.
+
 
 s = replace_once(
     s,
@@ -1207,9 +1182,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 7. Existing MLB theme: additional responsive game styles
-# ============================================================
 
 file = "speed/client/src/style.css"
 s = read(file)
@@ -1362,9 +1334,6 @@ s += """
 save(file, s)
 
 
-# ============================================================
-# 8. Game Explorer regression tests
-# ============================================================
 
 file = "speed/api/test/game-explorer.test.js"
 
@@ -1647,9 +1616,7 @@ test('game details preserve catalog summary during gateway outage', async () => 
 """)
 
 
-# ============================================================
-# Apply all modifications after validation
-# ============================================================
+
 
 for relative, content in changes.items():
     target = ROOT / relative

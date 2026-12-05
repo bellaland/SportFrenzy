@@ -26,7 +26,6 @@ if "from './account.jsx'" not in s:
         1
     )
 
-# Add the shared authenticated profile to App.
 anchor = "    const auth = useCognitoAuth();"
 
 addition = """
@@ -81,8 +80,7 @@ if "const profile = useFanProfile(auth);" not in s:
         1
     )
 
-# Replace the existing account header, irrespective
-# of its current "My account" label.
+
 old_header = re.search(
     r'<div className="header-account">.*?</div>',
     s,
@@ -106,7 +104,7 @@ if "<FanAccountMenu" not in s:
         + s[old_header.end():]
     )
 
-# Replace the old account route.
+
 old_route = """{route === '/account' && <Account auth={auth} go={go}/>}"""
 
 new_route = """
@@ -145,7 +143,7 @@ if "<FanProfile" not in s:
         1
     )
 
-# Allow the new pages in the existing 404 guard.
+
 old_routes = "['/login','/account','/auth/callback']"
 
 new_routes = """[

@@ -11,7 +11,7 @@ echo "Deploying with HBase endpoint: $HBASE"
 HOST=$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$HBASE")
 PARAMS=("SubnetIds=$(class_output SubnetIds)" "LambdaSecurityGroupId=$(class_output LambdaSecurityGroupId)" "HBaseRestUrl=$HBASE" "HBasePrivateHost=$HOST" "PermissionsBoundaryArn=$(class_output PermissionsBoundaryArn)" "WebAclArn=$(class_output WebAclArn)" "UserPoolId=$(class_output UserPoolId)" "CognitoIssuer=$(class_output CognitoIssuer)")
 for param in "${PARAMS[@]}"; do [[ "$param" != *= ]] || { echo "Missing shared setting: ${param%%=*}"; exit 1; }; done
-# Feedback stays disabled unless explicitly enabled for this deployment.
+
 PARAMS+=("MskClusterArn=$(class_output MskClusterArn)" "MskBootstrapBrokersIam=$(class_output MskBootstrapBrokersIam)")
 for param in "${PARAMS[@]}"; do [[ "$param" != *= ]] || { echo "Missing shared setting: ${param%%=*}"; exit 1; }; done
 FEEDBACK_DEPLOYMENT="${FEEDBACK_DEPLOYMENT:-false}"
@@ -27,7 +27,7 @@ case "$FEEDBACK_DEPLOYMENT" in
   *) echo 'FEEDBACK_DEPLOYMENT must be true or false'; exit 1;;
 esac
 mkdir -p build/lambda/catalog
-# Rebuild only our generated staging directory.
+
 rm -rf build/lambda
 mkdir -p build/lambda/catalog
 cp speed/api/package{,-lock}.json build/lambda/
@@ -41,7 +41,7 @@ n=sum(p.stat().st_size for p in Path('build/lambda').rglob('*') if p.is_file())
 print('Uncompressed package bytes:',n)
 assert n < 250*1024**2, 'Lambda package too large; do not deploy'
 PY
-# Ensure the installed handler and request-scoped gateway auth exist.
+
 grep -q runWithGatewayIdentity build/lambda/src/lambda.js
 grep -q TRUST_GATEWAY_IDENTITY build/lambda/src/auth.js
 if ! aws cloudformation describe-stacks --stack-name "$STACK" >/dev/null 2>&1; then

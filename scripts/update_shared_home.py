@@ -28,9 +28,6 @@ def replace_section(content, start, end, new):
     return content[:a] + new + "\n" + content[b:]
 
 
-# ============================================================
-# 1. Historical catalog and canonical team identities
-# ============================================================
 
 file = "speed/api/src/catalog.js"
 s = read(file)
@@ -194,9 +191,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 2. Shared upcoming matchup eligibility
-# ============================================================
 
 file = "speed/api/src/providers.js"
 s = read(file)
@@ -348,9 +342,6 @@ export function normalizeSportstats(payload, leagueCode = '') {
 save(file, s)
 
 
-# ============================================================
-# 3. Consistent event state for HTTP and SSE
-# ============================================================
 
 file = "speed/api/src/store.js"
 s = read(file)
@@ -408,9 +399,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 4. Extend the existing overview and events API
-# ============================================================
 
 file = "speed/api/src/app.js"
 s = read(file)
@@ -457,9 +445,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 5. React shared formatting and Home page
-# ============================================================
 
 file = "speed/client/src/main.jsx"
 s = read(file)
@@ -508,7 +493,7 @@ s = replace_once(
     "season year formatting"
 )
 
-# Remove provider labels from the fan-facing event card.
+
 s = replace_once(
     s,
     '<span className="eyebrow">UPCOMING MLB EVENT</span><Badge>Ticketmaster</Badge>',
@@ -941,11 +926,11 @@ s = replace_once(
     "simplified footer"
 )
 
-# Consistent naming in the existing brand.
+
 s = s.replace("SPORTSFRENZY", "SPORTFRENZY")
 s = s.replace("SportsFrenzy", "SportFrenzy")
 
-# Use the filtered event list for prediction selection and display.
+
 s = replace_once(
     s,
     "const display = selectedEvent ? (chosen ? [chosen] : []) : predictions;",
@@ -970,9 +955,6 @@ s = replace_once(
 save(file, s)
 
 
-# ============================================================
-# 6. Preserve stadium image and existing color theme
-# ============================================================
 
 file = "speed/client/src/style.css"
 s = read(file)
@@ -1049,9 +1031,6 @@ s += """
 save(file, s)
 
 
-# ============================================================
-# 7. Regression tests
-# ============================================================
 
 file = "speed/api/test/shared-home.test.js"
 
@@ -1288,9 +1267,6 @@ test('overview and events endpoints use the same normalized collection', async (
 """)
 
 
-# ============================================================
-# Apply all validated modifications
-# ============================================================
 
 for relative, content in changes.items():
     target = ROOT / relative
